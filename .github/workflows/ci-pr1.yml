@@ -1,0 +1,62 @@
+name: Comprobaciones PR 1
+"on":
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  ci_pr1:
+    if: startsWith(github.head_ref, 'proposal/')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      HEAD_REF: ${{ github.head_ref }}
+      EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      CORRELATION_KEY: pr-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: Preparar rutas temporales
+        run: |
+          echo "UV_PROJECT_ENVIRONMENT=$RUNNER_TEMP/etl-venv" >> "$GITHUB_ENV"
+          echo "RUFF_CACHE_DIR=$RUNNER_TEMP/ruff-cache" >> "$GITHUB_ENV"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Proteger configuración del CI
+        run: git diff --exit-code "$BASE_SHA" "$EXPECTED_SHA" -- scripts schemas .github pyproject.toml uv.lock databricks.yml openspec/config.yaml
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: '0.13.9'
+          require-checksums: true
+          python-version: '3.13'
+          enable-cache: false
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - name: Preparar dependencias fijadas
+        run: |
+          uv sync --frozen
+          npm install --global @fission-ai/openspec@2.4.1
+      - name: Comprobar diff completo
+        run: uv run --frozen python scripts/check_pr.py --branch "$HEAD_REF" --base "$BASE_SHA" --check lane --output "${RUNNER_TEMP}/etl-evidence/lane.json"
+      - name: Validar contratos
+        run: uv run --frozen python scripts/check_pr.py --branch "$HEAD_REF" --base "$BASE_SHA" --check contracts --output "${RUNNER_TEMP}/etl-evidence/contracts.json"
+      - name: Validar OpenSpec
+        run: uv run --frozen python scripts/check_pr.py --branch "$HEAD_REF" --base "$BASE_SHA" --check openspec --output "${RUNNER_TEMP}/etl-evidence/openspec.json"
+      - name: Emitir evidencia
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: uv run --frozen python scripts/emit_evidence.py --stage ci_pr1 --correlation-key "$CORRELATION_KEY" --commit-sha "$EXPECTED_SHA" --job-status "$JOB_STATUS" --fragment-dir "$RUNNER_TEMP/etl-evidence" --output artifacts/factory-evidence-ci_pr1.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: factory-evidence-ci_pr1
+          path: artifacts/factory-evidence-ci_pr1.json
+          if-no-files-found: error

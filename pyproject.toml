@@ -1,0 +1,32 @@
+[project]
+name = "etl-pipelines"
+version = "0.1.0"
+description = "ETL autónomas y comprobaciones deterministas"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+  "pyspark==4.0.0",
+  "delta-spark==4.0.0",
+  "jsonschema==4.26.0",
+  "pytest==9.2.0",
+  "ruff==0.17.8",
+  "pyyaml==6.0.5",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+target-version = "py313"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "D", "B", "UP", "S"]
+ignore = ["D203", "D213"]
+
+[tool.ruff.lint.per-file-ignores]
+"**/tests/**" = ["S101"]
+"scripts/emit_evidence.py" = ["S603", "S314"] # Sin shell; XML acotado sin DTD ni entidades.
+
+[tool.pytest.ini_options]
+addopts = "-ra"
+junit_family = "xunit2"

@@ -1,0 +1,82 @@
+name: Promover CERTI
+run-name: Promover CERTI ${{ inputs.correlation_key }}
+"on":
+  workflow_dispatch:
+    inputs:
+      expected_commit_sha:
+        description: Commit aprobado completo
+        required: true
+        type: string
+      correlation_key:
+        description: Clave estable de correlación
+        required: true
+        type: string
+      domain:
+        description: Dominio lógico
+        required: true
+        type: string
+      etl_unit:
+        description: Unidad lógica
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: certi-${{ inputs.domain }}-${{ inputs.etl_unit }}
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: certi
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      DATABRICKS_AUTH_TYPE: github-oidc
+      DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}
+      DATABRICKS_CLIENT_ID: ${{ vars.DATABRICKS_DEPLOY_CLIENT_ID }}
+      BUNDLE_VAR_catalog: ${{ vars.DATABRICKS_CATALOG }}
+      EXPECTED_SHA: ${{ inputs.expected_commit_sha }}
+      CORRELATION_KEY: ${{ inputs.correlation_key }}
+      ETL_DOMAIN: ${{ inputs.domain }}
+      ETL_UNIT: ${{ inputs.etl_unit }}
+    steps:
+      - name: Preparar rutas temporales
+        run: |
+          echo "UV_PROJECT_ENVIRONMENT=$RUNNER_TEMP/etl-venv" >> "$GITHUB_ENV"
+          echo "RUFF_CACHE_DIR=$RUNNER_TEMP/ruff-cache" >> "$GITHUB_ENV"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ inputs.expected_commit_sha }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: '0.13.9'
+          require-checksums: true
+          python-version: '3.13'
+          enable-cache: false
+      - name: Preparar dependencias fijadas
+        run: uv sync --frozen
+      - uses: databricks/setup-cli@133b754d18516c0b944f5c40f90a7707611e2723 # v0.267.0
+      - name: Desplegar y ejecutar el commit aprobado
+        run: |
+          uv run --frozen python scripts/deploy_databricks_bundle.py --env certi --operation promote --expected-commit-sha "$EXPECTED_SHA" --domain "$ETL_DOMAIN" --unit "$ETL_UNIT" --output artifacts/deployment.json
+      - name: Verificar datos con lector independiente
+        env:
+          DATABRICKS_CLIENT_ID: ${{ vars.DATABRICKS_READER_CLIENT_ID }}
+          DEPLOY_CLIENT_ID: ${{ vars.DATABRICKS_DEPLOY_CLIENT_ID }}
+          SQL_WAREHOUSE_ID: ${{ vars.DATABRICKS_SQL_WAREHOUSE_ID }}
+        run: |
+          uv run --frozen python scripts/verify_data_except_all.py --env certi --unit "$ETL_UNIT" --package "pipelines/$ETL_DOMAIN/$ETL_UNIT/package.toml" --catalog "$BUNDLE_VAR_catalog" --reader-alias oidc_reader_certi --deployment-client-id "$DEPLOY_CLIENT_ID" --warehouse-id "$SQL_WAREHOUSE_ID" --output artifacts/verification.json
+      - name: Emitir evidencia
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: uv run --frozen python scripts/emit_evidence.py --stage certi_deploy --correlation-key "$CORRELATION_KEY" --commit-sha "$EXPECTED_SHA" --job-status "$JOB_STATUS" --fragment-dir artifacts --output artifacts/factory-evidence-certi_deploy.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: factory-evidence-certi_deploy
+          path: artifacts/factory-evidence-certi_deploy.json
+          if-no-files-found: error

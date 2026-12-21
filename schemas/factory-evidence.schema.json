@@ -1,0 +1,557 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:factory-v2:schema:factory-evidence:0.1.0",
+  "title": "Artefacto de evidencia determinista por etapa (factory-evidence-<stage>.json)",
+  "description": "Esquema JSON Schema 2020-12 del artefacto saneado que los pasos deterministas de cada workflow (en kamino-ai-etl-factory o en el repositorio ETL) suben como artefacto del run y que el trabajador asíncrono de la fábrica descarga con el token de la GitHub App para persistir `test_results` (incluida su columna `failed_cases` en `jsonb` según decisión 50), `data_verifications`, `openspec_changes`, subpasos `openspec_*` y metadatos de despliegue en PostgreSQL (`esquema.sql`). Nunca contiene secretos, credenciales ni filas de datos de negocio.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "correlation_key",
+    "stage",
+    "status",
+    "error_code",
+    "diagnosis",
+    "commit_sha",
+    "generated_at",
+    "test_results",
+    "data_verifications"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "0.1",
+      "description": "Versión del contrato del artefacto de evidencia."
+    },
+    "correlation_key": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "Clave estable de correlación de la ejecución (`factory.executions.correlation_key`); algoritmo único en api-registro.md §5."
+    },
+    "stage": {
+      "type": "string",
+      "enum": [
+        "intake",
+        "proposal",
+        "tests",
+        "implementation",
+        "repair",
+        "ci_pr1",
+        "ci_pr2",
+        "dev",
+        "certi_deploy",
+        "prod_deploy",
+        "rollback"
+      ],
+      "description": "Etapa del flujo (`factory.steps.stage`) que genera este artefacto `factory-evidence-<stage>.json`."
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "completed",
+        "failed",
+        "rejected",
+        "unknown"
+      ],
+      "description": "Veredicto determinista del paso para actualizar `factory.steps.status`."
+    },
+    "error_code": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[a-z][a-z0-9_]{1,63}$",
+      "description": "Código técnico breve de error cuando `status` es `failed` o `rejected` (p. ej. `fixable_defect`, `false_green`, `tampered_tests`, `lane_violation`); `null` si el paso terminó en verde."
+    },
+    "diagnosis": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 2000,
+      "description": "Resumen breve y saneado del resultado o fallo (`factory.steps.diagnosis`), sin secretos ni filas de negocio."
+    },
+    "commit_sha": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$",
+      "description": "SHA-1 de 40 caracteres del commit exacto del repositorio ETL evaluado en esta etapa."
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Marca temporal UTC en formato RFC 3339 en que el emisor determinista generó el artefacto."
+    },
+    "report_url": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "uri",
+      "description": "Enlace al informe completo del run en GitHub Actions para persistir en `factory.artifacts` (`artifact_type = 'report'`); puede ser `null` si el trabajador lo deriva del webhook `workflow_run`."
+    },
+    "frozen_tests_sha256": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "Huella SHA-256 canónica del manifiesto ordenado de `tests/**` y `scenario-map.toml`, emitida en `tests` y verificada en `implementation` y `repair`."
+    },
+    "patch_artifact": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "sha256"
+      ],
+      "description": "Referencia al archivo tar.gz privado emitido en `tests` (`frozen-tests-patch.tar.gz`) o ante fallo corregible de `implementation` (`implementation-candidate.tar.gz`).",
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]{1,127}$",
+          "description": "Nombre del artefacto privado subido en el mismo run de GitHub Actions."
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "SHA-256 de transporte del archivo comprimido para comprobar integridad al descargarlo."
+        }
+      }
+    },
+    "openspec_steps": {
+      "type": "array",
+      "description": "Subpasos deterministas de OpenSpec ejecutados dentro del mismo workflow (`openspec_propose` colgado de `proposal`; `openspec_apply` y `openspec_archive` colgados de `implementation` o `repair`).",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "stage",
+          "status",
+          "started_at",
+          "finished_at"
+        ],
+        "properties": {
+          "stage": {
+            "type": "string",
+            "enum": [
+              "openspec_propose",
+              "openspec_apply",
+              "openspec_archive"
+            ],
+            "description": "Etapa hija determinista en `factory.steps.stage`."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "completed",
+              "failed",
+              "rejected",
+              "unknown"
+            ],
+            "description": "Estado final del subpaso determinista."
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Inicio UTC del subpaso determinista."
+          },
+          "finished_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Fin UTC del subpaso determinista."
+          },
+          "error_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[a-z][a-z0-9_]{1,63}$"
+          },
+          "diagnosis": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 2000
+          }
+        }
+      }
+    },
+    "openspec_change": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "status",
+        "path"
+      ],
+      "description": "Estado actualizado del *change* de OpenSpec para persistir en `factory.openspec_changes` y su referencia en `factory.artifacts` (`artifact_type = 'openspec_change'`).",
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{1,62}$",
+          "description": "Nombre canónico del *change* (`factory.openspec_changes.name`)."
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "proposed",
+            "applied",
+            "archived",
+            "discarded"
+          ],
+          "description": "Fase del *change* (`factory.openspec_changes.status`)."
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Ruta relativa dentro del repositorio ETL (p. ej. `openspec/changes/add-deduplicated-products` o `openspec/specs/` tras archivar)."
+        }
+      }
+    },
+    "test_results": {
+      "type": "array",
+      "description": "Resumen inmutable de cada suite determinista ejecutada en la etapa para insertar en `factory.test_results` (con los casos fallidos o con error en `factory.test_results.failed_cases`, decisión 50).",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "suite",
+          "command",
+          "result",
+          "passed_count",
+          "failed_count",
+          "executed_at"
+        ],
+        "properties": {
+          "suite": {
+            "type": "string",
+            "enum": [
+              "pytest",
+              "ruff",
+              "openspec",
+              "lane",
+              "precondition",
+              "other"
+            ],
+            "description": "Herramienta o puerta determinista (`factory.test_results.suite`)."
+          },
+          "command": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Comando exacto ejecutado (`factory.test_results.command`)."
+          },
+          "result": {
+            "type": "string",
+            "enum": [
+              "red",
+              "green",
+              "error",
+              "skipped"
+            ],
+            "description": "Veredicto de la suite (`factory.test_results.result`; `red` es el resultado esperado en el paso `tests`)."
+          },
+          "passed_count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "Número de pruebas o comprobaciones superadas (`factory.test_results.passed_count`)."
+          },
+          "failed_count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "Número de pruebas o comprobaciones fallidas (`factory.test_results.failed_count`)."
+          },
+          "diagnosis": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 2000,
+            "description": "Resumen breve y saneado de la suite (`factory.test_results.diagnosis`)."
+          },
+          "commit_sha": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[0-9a-f]{40}$",
+            "description": "SHA-1 del commit evaluado por la suite (`factory.test_results.commit_sha`)."
+          },
+          "executed_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Marca temporal UTC de ejecución de la suite (`factory.test_results.executed_at`)."
+          },
+          "failed_cases": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "description": "Lista opcional de casos fallidos o con error para `factory.test_results.failed_cases` (`jsonb`); `null` o `[]` si no hubo fallos (decisión 50).",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "case",
+                "status"
+              ],
+              "properties": {
+                "case": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Identificador estable del caso o regla (p. ej. `pytest_nodeid`, `factory.test_results.failed_cases[].case`)."
+                },
+                "scenario": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Identificador de escenario de `scenario-map.toml` cuando aplica (`factory.test_results.failed_cases[].scenario`)."
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "failed",
+                    "error"
+                  ],
+                  "description": "Veredicto del caso fallido o con error (`factory.test_results.failed_cases[].status`)."
+                },
+                "message": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 1000,
+                  "description": "Mensaje de fallo recortado y saneado de máximo 1000 caracteres (`factory.test_results.failed_cases[].message`)."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "data_verifications": {
+      "type": "array",
+      "description": "Resultados inmutables de verificación independiente de datos para insertar en `factory.data_verifications` (sin filas de negocio).",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "environment",
+          "table_name",
+          "comparator",
+          "extra_rows",
+          "missing_rows",
+          "delta_version",
+          "reader_alias",
+          "result",
+          "executed_at"
+        ],
+        "properties": {
+          "environment": {
+            "type": "string",
+            "enum": [
+              "ci",
+              "dev",
+              "certi",
+              "prod"
+            ],
+            "description": "Ambiente verificado (`factory.data_verifications.environment`)."
+          },
+          "table_name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Nombre lógico o cualificado `<catalog>.<schema>.<table>` de la tabla verificada (`factory.data_verifications.table_name`)."
+          },
+          "comparator": {
+            "type": "string",
+            "enum": [
+              "except_all",
+              "map_comparator"
+            ],
+            "description": "Método de comparación ejecutado (`factory.data_verifications.comparator`, decisión 27)."
+          },
+          "extra_rows": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "Recuento de `observado EXCEPT ALL esperado` (`factory.data_verifications.extra_rows`)."
+          },
+          "missing_rows": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "Recuento de `esperado EXCEPT ALL observado` (`factory.data_verifications.missing_rows`)."
+          },
+          "delta_version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "Versión física observada en `DESCRIBE HISTORY` (`factory.data_verifications.delta_version`)."
+          },
+          "reader_alias": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Alias lógico de la identidad lectora OIDC independiente (`factory.data_verifications.reader_alias`; nunca el secreto ni el cliente literal)."
+          },
+          "result": {
+            "type": "string",
+            "enum": [
+              "compliant",
+              "discrepancies",
+              "failed",
+              "unknown"
+            ],
+            "description": "Veredicto de verificación (`factory.data_verifications.result`)."
+          },
+          "executed_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Marca temporal UTC de ejecución de la verificación (`factory.data_verifications.executed_at`)."
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "result": {
+                  "const": "compliant"
+                }
+              },
+              "required": [
+                "result"
+              ]
+            },
+            "then": {
+              "properties": {
+                "extra_rows": {
+                  "const": 0
+                },
+                "missing_rows": {
+                  "const": 0
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "result": {
+                  "const": "discrepancies"
+                }
+              },
+              "required": [
+                "result"
+              ]
+            },
+            "then": {
+              "anyOf": [
+                {
+                  "properties": {
+                    "extra_rows": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  },
+                  "required": [
+                    "extra_rows"
+                  ]
+                },
+                {
+                  "properties": {
+                    "missing_rows": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  },
+                  "required": [
+                    "missing_rows"
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "deployment": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "required": [
+        "environment",
+        "operation",
+        "status"
+      ],
+      "description": "Metadatos opcionales del despliegue en Databricks para enriquecer `factory.deployments` en etapas `dev`, `certi_deploy`, `prod_deploy` y `rollback`.",
+      "properties": {
+        "environment": {
+          "type": "string",
+          "enum": [
+            "dev",
+            "certi",
+            "prod",
+            "prod-rollback"
+          ]
+        },
+        "operation": {
+          "type": "string",
+          "enum": [
+            "deploy",
+            "promote",
+            "rollback"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "succeeded",
+            "failed",
+            "cancelled",
+            "unknown"
+          ]
+        },
+        "databricks_job_run_id": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "library_version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "release_tag": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    }
+  }
+}

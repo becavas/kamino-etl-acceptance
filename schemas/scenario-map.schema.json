@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:factory-v2:schema:scenario-map:0.1.0",
+  "title": "Mapa de trazabilidad de pruebas (scenario-map.toml, mínimo para prueba de concepto)",
+  "description": "Esquema JSON Schema 2020-12 aplicado al documento TOML parseado de `pipelines/<domain>/<unit>/scenario-map.toml`.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "unit",
+    "mappings"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "0.1"
+    },
+    "unit": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]{1,62}$"
+    },
+    "mappings": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Cada escenario declarado en `data-scenarios.toml` debe figurar al menos una vez.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scenario_id",
+          "output_table",
+          "pytest_nodeid",
+          "expected_red"
+        ],
+        "properties": {
+          "scenario_id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]{1,62}$"
+          },
+          "output_table": {
+            "type": "string",
+            "minLength": 1
+          },
+          "pytest_nodeid": {
+            "type": "string",
+            "pattern": "^tests/.+\\.py::.+$",
+            "description": "Identificador exacto de pytest (incluido sufijo parametrizado si existe)."
+          },
+          "expected_red": {
+            "type": "boolean",
+            "const": true,
+            "description": "Indica que la prueba debe fallar por aserción conductual antes de implementar."
+          }
+        }
+      }
+    }
+  }
+}

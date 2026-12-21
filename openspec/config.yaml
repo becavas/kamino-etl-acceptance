@@ -1,0 +1,4 @@
+schema: spec-driven
+context: |
+  Identificadores en inglés y documentación en español.
+  Contratos temporales en UTC y tablas de salida declaradas exhaustivamente.

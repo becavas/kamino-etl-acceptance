@@ -1,0 +1,154 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:factory-v2:schema:data-scenarios:0.1.0",
+  "title": "Escenarios independientes de datos (data-scenarios.toml, mínimo para prueba de concepto)",
+  "description": "Esquema JSON Schema 2020-12 aplicado al documento TOML parseado de `pipelines/<domain>/<unit>/data-scenarios.toml`. Solo datos sintéticos.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "unit",
+    "target_table",
+    "timezone",
+    "comparator",
+    "scenarios"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "0.1"
+    },
+    "unit": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]{1,62}$"
+    },
+    "target_table": {
+      "type": "string",
+      "minLength": 1
+    },
+    "timezone": {
+      "type": "string",
+      "const": "UTC"
+    },
+    "comparator": {
+      "type": "string",
+      "enum": [
+        "except_all",
+        "map_comparator"
+      ]
+    },
+    "scenarios": {
+      "type": "array",
+      "minItems": 6,
+      "description": "Lista de escenarios independientes de datos. Debe incluir al menos un escenario por cada una de las seis categorías obligatorias (nominal, edge, duplicates, nulls, rejection, temporal_utc).",
+      "allOf": [
+        {
+          "contains": {
+            "type": "object",
+            "properties": { "category": { "const": "nominal" } },
+            "required": ["category"]
+          }
+        },
+        {
+          "contains": {
+            "type": "object",
+            "properties": { "category": { "const": "edge" } },
+            "required": ["category"]
+          }
+        },
+        {
+          "contains": {
+            "type": "object",
+            "properties": { "category": { "const": "duplicates" } },
+            "required": ["category"]
+          }
+        },
+        {
+          "contains": {
+            "type": "object",
+            "properties": { "category": { "const": "nulls" } },
+            "required": ["category"]
+          }
+        },
+        {
+          "contains": {
+            "type": "object",
+            "properties": { "category": { "const": "rejection" } },
+            "required": ["category"]
+          }
+        },
+        {
+          "contains": {
+            "type": "object",
+            "properties": { "category": { "const": "temporal_utc" } },
+            "required": ["category"]
+          }
+        }
+      ],
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "category",
+          "description",
+          "input",
+          "expected"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]{1,62}$"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "nominal",
+              "edge",
+              "duplicates",
+              "nulls",
+              "rejection",
+              "temporal_utc"
+            ]
+          },
+          "description": {
+            "type": "string",
+            "minLength": 5
+          },
+          "input": {
+            "type": "array",
+            "description": "Filas sintéticas de entrada del escenario.",
+            "items": {
+              "type": "object",
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "number",
+                  "integer",
+                  "boolean",
+                  "null"
+                ]
+              }
+            }
+          },
+          "expected": {
+            "type": "array",
+            "description": "Filas sintéticas esperadas en la tabla objetivo.",
+            "items": {
+              "type": "object",
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "number",
+                  "integer",
+                  "boolean",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

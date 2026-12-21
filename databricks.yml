@@ -1,0 +1,19 @@
+bundle:
+  name: etl_pipelines
+  databricks_cli_version: '= 0.267.0'
+
+include:
+  - resources/*.yml
+
+variables:
+  catalog:
+    description: Catálogo físico autorizado para el ambiente
+
+targets:
+  dev:
+    default: true
+    variables:
+      catalog: etl_dev
+  certi:
+    variables:
+      catalog: etl_certi

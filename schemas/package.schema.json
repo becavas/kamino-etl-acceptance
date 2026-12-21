@@ -1,0 +1,183 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:factory-v2:schema:etl-package:0.1.0",
+  "title": "Contrato de unidad ETL (package.toml, mínimo para prueba de concepto)",
+  "description": "Esquema JSON Schema 2020-12 aplicado al documento TOML parseado de `pipelines/<domain>/<unit>/package.toml`.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "domain",
+    "unit",
+    "etl_model",
+    "timezone",
+    "sources",
+    "outputs",
+    "parameters"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "0.1"
+    },
+    "domain": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]{1,62}$"
+    },
+    "unit": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]{1,62}$"
+    },
+    "etl_model": {
+      "type": "string",
+      "enum": [
+        "granular",
+        "data_product"
+      ]
+    },
+    "timezone": {
+      "type": "string",
+      "const": "UTC"
+    },
+    "sources": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "table"
+        ],
+        "properties": {
+          "table": {
+            "type": "string",
+            "minLength": 1
+          },
+          "alias": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$"
+          }
+        }
+      }
+    },
+    "outputs": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Debe coincidir exactamente con `factory.requirement_versions.outputs`.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "table",
+          "layer",
+          "primary_key",
+          "comparator",
+          "columns"
+        ],
+        "properties": {
+          "table": {
+            "type": "string",
+            "minLength": 1
+          },
+          "layer": {
+            "type": "string",
+            "enum": [
+              "bronze",
+              "silver",
+              "quarantine",
+              "metrics"
+            ]
+          },
+          "primary_key": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,62}$"
+            }
+          },
+          "comparator": {
+            "type": "string",
+            "enum": [
+              "except_all",
+              "map_comparator"
+            ]
+          },
+          "columns": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "data_type",
+                "nullable"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_]{0,62}$"
+                },
+                "data_type": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "nullable": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "parameters": {
+      "type": "object",
+      "description": "Parámetros tipados de ejecución obligatorios según RQ-A03 (objeto vacío `{}` si la unidad no requiere parámetros adicionales; sin credenciales ni rutas absolutas locales).",
+      "additionalProperties": {
+        "type": [
+          "string",
+          "number",
+          "integer",
+          "boolean"
+        ]
+      }
+    },
+    "rerun": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode"
+      ],
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "no_writes",
+            "controlled_reprocess",
+            "idempotent_overwrite"
+          ]
+        }
+      }
+    }
+  },
+  "if": {
+    "properties": {
+      "etl_model": {
+        "const": "granular"
+      }
+    },
+    "required": [
+      "etl_model"
+    ]
+  },
+  "then": {
+    "properties": {
+      "outputs": {
+        "maxItems": 1
+      }
+    }
+  }
+}
