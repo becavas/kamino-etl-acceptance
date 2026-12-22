@@ -13,7 +13,7 @@ targets:
   dev:
     default: true
     variables:
-      catalog: etl_dev
+      catalog: retail_dev
   certi:
     variables:
-      catalog: etl_certi
+      catalog: retail_certi

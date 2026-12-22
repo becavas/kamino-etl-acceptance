@@ -34,8 +34,8 @@ jobs:
       id-token: write
     env:
       DATABRICKS_AUTH_TYPE: github-oidc
-      DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}
-      DATABRICKS_CLIENT_ID: ${{ vars.DATABRICKS_DEPLOY_CLIENT_ID }}
+      DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+      DATABRICKS_CLIENT_ID: ${{ secrets.DATABRICKS_DEPLOY_CLIENT_ID }}
       BUNDLE_VAR_catalog: ${{ vars.DATABRICKS_CATALOG }}
       EXPECTED_SHA: ${{ inputs.expected_commit_sha }}
       CORRELATION_KEY: ${{ inputs.correlation_key }}
@@ -64,9 +64,9 @@ jobs:
           uv run --frozen python scripts/deploy_databricks_bundle.py --env certi --operation promote --expected-commit-sha "$EXPECTED_SHA" --domain "$ETL_DOMAIN" --unit "$ETL_UNIT" --output artifacts/deployment.json
       - name: Verificar datos con lector independiente
         env:
-          DATABRICKS_CLIENT_ID: ${{ vars.DATABRICKS_READER_CLIENT_ID }}
-          DEPLOY_CLIENT_ID: ${{ vars.DATABRICKS_DEPLOY_CLIENT_ID }}
-          SQL_WAREHOUSE_ID: ${{ vars.DATABRICKS_SQL_WAREHOUSE_ID }}
+          DATABRICKS_CLIENT_ID: ${{ secrets.DATABRICKS_READER_CLIENT_ID }}
+          DEPLOY_CLIENT_ID: ${{ secrets.DATABRICKS_DEPLOY_CLIENT_ID }}
+          SQL_WAREHOUSE_ID: ${{ secrets.DATABRICKS_SQL_WAREHOUSE_ID }}
         run: |
           uv run --frozen python scripts/verify_data_except_all.py --env certi --unit "$ETL_UNIT" --package "pipelines/$ETL_DOMAIN/$ETL_UNIT/package.toml" --catalog "$BUNDLE_VAR_catalog" --reader-alias oidc_reader_certi --deployment-client-id "$DEPLOY_CLIENT_ID" --warehouse-id "$SQL_WAREHOUSE_ID" --output artifacts/verification.json
       - name: Emitir evidencia

@@ -25,7 +25,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Proteger configuración del CI
-        run: git diff --exit-code "$BASE_SHA" "$EXPECTED_SHA" -- scripts schemas .github pyproject.toml uv.lock databricks.yml openspec/config.yaml
+        run: git diff --exit-code "$BASE_SHA" "$EXPECTED_SHA" -- scripts schemas .github pyproject.toml uv.lock databricks.yml openspec/config.yaml tools/openspec
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: '0.13.9'
@@ -42,7 +42,10 @@ jobs:
       - name: Preparar dependencias fijadas
         run: |
           uv sync --frozen
-          npm install --global @fission-ai/openspec@2.4.1
+          mkdir -p "$RUNNER_TEMP/openspec-install/tools/openspec"
+          cp tools/openspec/package.json tools/openspec/package-lock.json "$RUNNER_TEMP/openspec-install/tools/openspec/"
+          (cd "$RUNNER_TEMP/openspec-install" && npm ci --prefix tools/openspec --ignore-scripts --no-audit --no-fund)
+          echo "$RUNNER_TEMP/openspec-install/tools/openspec/node_modules/.bin" >> "$GITHUB_PATH"
       - name: Comprobar diff completo
         run: uv run --frozen python scripts/check_pr.py --branch "$HEAD_REF" --base "$BASE_SHA" --check lane --output "${RUNNER_TEMP}/etl-evidence/lane.json"
       - name: Validar contratos
