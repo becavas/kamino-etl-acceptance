@@ -4,8 +4,9 @@ Contratos y código viven en `pipelines/<domain>/<unit>/`. Este semillero no con
 datos, cambios de OpenSpec ni recursos de Job. El alta aprobada añade esos artefactos después.
 Los mensajes y documentos se redactan en español; los identificadores, en inglés.
 
-Preparación: Python 3.13, Java 17, uv 0.13.9, OpenSpec 2.4.1 y Databricks CLI 0.267.0.
+Preparación: Python 3.13, Java 17, uv 0.13.9, Node 22 (>=22.20.0), OpenSpec 2.4.1 y Databricks CLI 0.267.0.
 `uv.lock` fija las dependencias; se usa exclusivamente `uv sync --frozen` y `uv run --frozen`. Spark y Delta están fijados en 4.0.0.
+Los dos CI copian `tools/openspec/package.json` y `package-lock.json` a `$RUNNER_TEMP/openspec-install/tools/openspec/`, instalan desde ese directorio temporal raíz con `npm ci --prefix tools/openspec --ignore-scripts --no-audit --no-fund` y añaden su `node_modules/.bin` al PATH mediante `GITHUB_PATH`. El lockfile v3 fija OpenSpec y todas sus dependencias con integridad; la instalación temporal evita que las dependencias entren en el diff del carril. No se versiona `node_modules`. La resolución previa de npm contra el registro oficial se reubicó y regeneró mediante npm en modo offline el 2026-12-22 (el registro estaba bloqueado en el entorno de revisión). Se verificaron las 66 entradas con integridad y la instalación `npm ci --ignore-scripts` bajo Node 22, incluido un recorrido local de OpenSpec.
 `ci-pr2.yml` descarga los JAR de Delta de Maven Central, los comprueba por SHA-256 y los pasa a las
 pruebas con `ETL_DELTA_JARS`.
 
@@ -29,11 +30,12 @@ Las pruebas usan un almacén local vacío. Al terminar, otro proceso revisa qué
 crearon y rechaza los que no estén declarados en `package.toml`. No es un aislamiento frente a
 código hostil que escriba en rutas absolutas: eso depende de los permisos del entorno.
 
-Crear Environments `dev` y `certi`; CERTI requiere revisión humana. En cada uno configurar
-`DATABRICKS_HOST`, `DATABRICKS_CATALOG`, `DATABRICKS_SQL_WAREHOUSE_ID`,
-`DATABRICKS_DEPLOY_CLIENT_ID` y `DATABRICKS_READER_CLIENT_ID`, con identidades distintas.
-Configurar las políticas federadas usando el subject real del Environment. El lector tiene
-SELECT e historial; despliegue no puede escribir en el esquema `expected`.
+Crear Environments `dev` y `certi`; CERTI requiere revisión humana. En **Settings > Environments > <env>** configura `DATABRICKS_CATALOG` como Environment variable y `DATABRICKS_HOST`,
+`DATABRICKS_SQL_WAREHOUSE_ID`, `DATABRICKS_DEPLOY_CLIENT_ID` y `DATABRICKS_READER_CLIENT_ID`
+como Environment secrets (identidades distintas). En este repositorio público se usan secretos
+para enmascarar esos valores en los logs. Configurar las políticas federadas usando el subject
+real del Environment. El lector tiene USE SCHEMA y SELECT en bronze, silver y expected, más
+USE CATALOG; despliegue carece de permisos sobre expected.
 El bundle recibe el catálogo mediante `BUNDLE_VAR_catalog`. Los jobs usan `spark_python_task`
 con `--catalog`; las tablas declaradas son nombres lógicos de dos niveles.
 
@@ -47,6 +49,12 @@ El script de rollback despliega sin ejecutar el Job; PROD y su workflow quedan f
 OpenSpec aplica deltas y archiva conjuntamente con `openspec archive <change> --yes`.
 Las operaciones `apply` y `archive` del programa reflejan esa misma operación oficial y emiten
 los dos subpasos; no existe un comando de aplicación independiente en el CLI consultado.
+
+Fuentes oficiales consultadas el 2026-12-22:
+- Variables y secretos de Actions: https://docs.github.com/en/actions/concepts/workflows-and-actions/variables
+- Instalación npm reproducible: https://docs.npmjs.com/cli/commands/npm-ci/
+- Lockfile npm: https://docs.npmjs.com/cli/v11/configuring-npm/package-lock-json/
+- Manifest de OpenSpec 2.4.1: https://github.com/Fission-AI/OpenSpec/blob/v2.4.1/package.json
 
 Fuentes oficiales consultadas el 2026-12-21:
 - Actions: https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax

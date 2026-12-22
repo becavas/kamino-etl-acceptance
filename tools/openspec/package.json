@@ -1,0 +1,8 @@
+{
+  "name": "kamino-openspec-toolchain",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "@fission-ai/openspec": "2.4.1"
+  }
+}
