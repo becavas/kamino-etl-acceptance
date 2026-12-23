@@ -1,0 +1,87 @@
+# Trazabilidad de escenarios aprobados hacia casos pytest (nodeid relativo a la unidad).
+schema_version = "0.1"
+unit = "deduplicated_products"
+
+[[mappings]]
+scenario_id = "nominal-ratified-batch-9-rows"
+output_table = "silver.deduplicated_products"
+pytest_nodeid = "tests/test_deduplicated_products.py::test_scenario[nominal-ratified-batch-9-rows]"
+expected_red = true
+
+[[mappings]]
+scenario_id = "nominal-clean-distinct-products"
+output_table = "silver.deduplicated_products"
+pytest_nodeid = "tests/test_deduplicated_products.py::test_scenario[nominal-clean-distinct-products]"
+expected_red = true
+
+[[mappings]]
+scenario_id = "edge-text-normalization"
+output_table = "silver.deduplicated_products"
+pytest_nodeid = "tests/test_deduplicated_products.py::test_scenario[edge-text-normalization]"
+expected_red = true
+
+[[mappings]]
+scenario_id = "edge-product-id-internal-spaces"
+output_table = "silver.deduplicated_products"
+pytest_nodeid = "tests/test_deduplicated_products.py::test_scenario[edge-product-id-internal-spaces]"
+expected_red = true
+
+[[mappings]]
+scenario_id = "edge-price-bounds"
+output_table = "silver.deduplicated_products"
+pytest_nodeid = "tests/test_deduplicated_products.py::test_scenario[edge-price-bounds]"
+expected_red = true
+
+[[mappings]]
+scenario_id = "duplicates-latest-version-wins"
+output_table = "silver.deduplicated_products"
+pytest_nodeid = "tests/test_deduplicated_products.py::test_scenario[duplicates-latest-version-wins]"
+expected_red = true
+
+[[mappings]]
+scenario_id = "duplicates-exact-copies"
+output_table = "silver.deduplicated_products"
+pytest_nodeid = "tests/test_deduplicated_products.py::test_scenario[duplicates-exact-copies]"
+expected_red = true
+
+[[mappings]]
+scenario_id = "duplicates-tie-higher-price"
+output_table = "silver.deduplicated_products"
+pytest_nodeid = "tests/test_deduplicated_products.py::test_scenario[duplicates-tie-higher-price]"
+expected_red = true
+
+[[mappings]]
+scenario_id = "duplicates-tie-lowest-name"
+output_table = "silver.deduplicated_products"
+pytest_nodeid = "tests/test_deduplicated_products.py::test_scenario[duplicates-tie-lowest-name]"
+expected_red = true
+
+[[mappings]]
+scenario_id = "nulls-product-id-and-price"
+output_table = "silver.deduplicated_products"
+pytest_nodeid = "tests/test_deduplicated_products.py::test_scenario[nulls-product-id-and-price]"
+expected_red = true
+
+[[mappings]]
+scenario_id = "rejection-empty-id-and-non-positive-price"
+output_table = "silver.deduplicated_products"
+pytest_nodeid = "tests/test_deduplicated_products.py::test_scenario[rejection-empty-id-and-non-positive-price]"
+expected_red = true
+
+[[mappings]]
+scenario_id = "rejection-all-invalid"
+output_table = "silver.deduplicated_products"
+pytest_nodeid = "tests/test_deduplicated_products.py::test_scenario[rejection-all-invalid]"
+expected_red = true
+
+[[mappings]]
+scenario_id = "temporal-utc-year-boundary"
+output_table = "silver.deduplicated_products"
+pytest_nodeid = "tests/test_deduplicated_products.py::test_scenario[temporal-utc-year-boundary]"
+expected_red = true
+
+[[mappings]]
+scenario_id = "temporal-utc-one-second-difference"
+output_table = "silver.deduplicated_products"
+pytest_nodeid = "tests/test_deduplicated_products.py::test_scenario[temporal-utc-one-second-difference]"
+expected_red = true
