@@ -3,6 +3,7 @@
 import argparse
 import copy
 import json
+import os
 import re
 import subprocess
 import sys
@@ -12,6 +13,29 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from jsonschema import Draft202012Validator, FormatChecker
+
+DATABRICKS_ERROR_MESSAGES = {
+    "validate": "Falló la validación del bundle.",
+    "deploy": "Falló el despliegue del bundle.",
+    "run": "Falló la ejecución del Job aprobado.",
+}
+DATABRICKS_DETAIL_LABEL = "Detalle de Databricks (enmascarado): "
+DATABRICKS_DETAIL_LIMIT = 800
+DEPLOYMENT_STAGES = {"dev", "certi_deploy", "prod_deploy", "rollback"}
+ANSI_ESCAPE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
+ASSIGNMENT_VALUE = (
+    r"""["']?\s*[:=]\s*"""
+    r"""(?:(?:bearer|basic)\s+)?(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;]+)"""
+)
+SENSITIVE_ASSIGNMENT = (
+    r"\b[\w-]*(?:password|secret|token|api[_-]?key|private[_-]?key|authorization)"
+    + ASSIGNMENT_VALUE
+)
+# sanitize conserva la lista histórica: authorization o private_key pueden ser columnas de negocio.
+SANITIZE_ASSIGNMENT = r"\b[\w-]*(?:password|secret|token|api[_-]?key)" + ASSIGNMENT_VALUE
+QUOTED_VALUE = r""""(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'"""
+DATABRICKS_ID_ASSIGNMENT = r"\b[\w-]*(?:client[_-]?id|warehouse[_-]?id)" + ASSIGNMENT_VALUE
+LOCAL_PATH = r"""(^|[\s"'=(:\[\x60])(?:/(?!/)|~/)[^\s]+"""
 
 
 class ToolError(ValueError):
@@ -100,12 +124,93 @@ def sanitize(value):
     elif isinstance(value, str) and re.search(
         r"(?i)(\b(?:sk-|ghp_|github_pat_|AKIA)[a-z0-9_-]{8,}|"
         r"-----BEGIN .*PRIVATE KEY|\bBearer\s+\S+|"
-        r"(?:password|secret|token|api[_-]?key)\s*[=:]\s*\S+|"
         r"file://|\b[a-z]:[\\/]|\\\\[^\s]+|"
-        r"(?:^|[\s\"'=(])/(?!/)[^\s]+|(?:^|[\s\"'])~/)",
+        rf"{SANITIZE_ASSIGNMENT}|{LOCAL_PATH})",
         value,
     ):
         raise ToolError("invalid_schema", "El documento contiene un secreto o una ruta local.")
+
+
+def mask_databricks_detail(text, mask_quoted=False):
+    """Sanea exclusivamente texto del CLI antes de publicarlo o ensamblarlo."""
+    text = ANSI_ESCAPE.sub("", text)
+    text = re.sub(
+        r"-----BEGIN [^\n]*PRIVATE KEY-----.*?-----END [^\n]*PRIVATE KEY-----",
+        "<oculto>",
+        text,
+        flags=re.DOTALL,
+    )
+    text = "".join(char for char in text if char.isprintable() or char in "\n\r\t")
+    lines = [re.split(r"\b(?:Config|Env):", line, maxsplit=1)[0] for line in text.splitlines()]
+    text = " ".join(" ".join(lines).split())
+    text = re.sub(r"""\b(?:[a-z][a-z0-9+.-]*://|www\.)[^\s<>"']+""", "<oculto>", text, flags=re.I)
+    text = re.sub(r"[\w.+%'-]+@[\w.-]+\.[a-z]{2,}", "<oculto>", text, flags=re.I)
+    # También protege valores conocidos aunque sean más cortos que los patrones.
+    for name in (
+        "DATABRICKS_HOST",
+        "DATABRICKS_CLIENT_ID",
+        "DATABRICKS_CLIENT_SECRET",
+        "DATABRICKS_TOKEN",
+        "DATABRICKS_SQL_WAREHOUSE_ID",
+        "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
+        "ACTIONS_RUNTIME_TOKEN",
+        "GITHUB_TOKEN",
+        "GH_TOKEN",
+    ):
+        if os.environ.get(name):
+            text = text.replace(os.environ[name], "<oculto>")
+    patterns = (
+        SENSITIVE_ASSIGNMENT,
+        DATABRICKS_ID_ASSIGNMENT,
+        r"\bBearer\s+\S+",
+        r"\b(?:sk-|ghp_|github_pat_|AKIA)[a-z0-9_-]{8,}",
+        r"\b(?:[a-z0-9_-]+\.)*azuredatabricks\.net\b|\badb-[a-z0-9_.-]+",
+        r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b",
+        r"[a-z0-9_.-]{24,}",
+        r"[0-9a-f]{16,}",
+        r"\d{6,}",
+        r"\b[a-z]:[\\/]\S+|\\\\\S+|~/\S+",
+    )
+    for pattern in patterns:
+        text = re.sub(pattern, "<oculto>", text, flags=re.I)
+    if mask_quoted:
+        # En `run` la CLI repite el StateMessage del Job, que puede citar valores de negocio.
+        text = re.sub(QUOTED_VALUE, "<oculto>", text)
+    text = re.sub(LOCAL_PATH, r"\1<oculto>", text)
+    text = "".join(char for char in text if char.isprintable())[:DATABRICKS_DETAIL_LIMIT]
+    try:
+        sanitize(text)
+    except ToolError:
+        return "Detalle omitido por el saneamiento."
+    return text or "La CLI no devolvió detalle público."
+
+
+def databricks_diagnosis(action, stderr, stdout):
+    """Selecciona errores de la CLI o las últimas cinco líneas y devuelve texto público."""
+    output = ANSI_ESCAPE.sub("", f"{stderr or ''}\n{stdout or ''}")
+    lines = [line.strip() for line in output.splitlines() if line.strip()]
+    selected = [line for line in lines if line.startswith("Error:")] or lines[-5:]
+    detail = mask_databricks_detail("\n".join(selected), mask_quoted=action == "run")
+    return f"{DATABRICKS_ERROR_MESSAGES[action]} {DATABRICKS_DETAIL_LABEL}{detail}"
+
+
+def _public_deployment_diagnosis(value):
+    # Solo se conserva el diagnóstico específico del productor de despliegues;
+    # volver a enmascararlo evita confiar ciegamente en el fragmento JSON.
+    if (
+        value.get("stage") not in DEPLOYMENT_STAGES
+        or value.get("status") != "failed"
+        or value.get("error_code") != "deployment_failed"
+    ):
+        return None
+    diagnosis = value.get("diagnosis")
+    if isinstance(diagnosis, str):
+        for action, message in DATABRICKS_ERROR_MESSAGES.items():
+            prefix = f"{message} {DATABRICKS_DETAIL_LABEL}"
+            if diagnosis.startswith(prefix):
+                detail = diagnosis.removeprefix(prefix)
+                return prefix + mask_databricks_detail(detail, mask_quoted=action == "run")
+    return None
 
 
 def failure_message(case):
@@ -228,10 +333,13 @@ def assemble_evidence(value, fragments=(), schemas=None):
             if key in fragment and not (
                 key in {"status", "error_code", "diagnosis"}
                 and value.get("status") in {"failed", "rejected"}
-                and fragment.get("status") == "completed"
+                and fragment.get("status") not in {"failed", "rejected"}
             ):
                 value[key] = fragment[key]
+    diagnosis = _public_deployment_diagnosis(value)
     value = public_text(value)
+    if diagnosis is not None:
+        value["diagnosis"] = diagnosis
     sanitize(value)
     validate_schema(value, "factory-evidence.schema.json", schemas)
     if (value["status"] == "completed") != (value["error_code"] is None):

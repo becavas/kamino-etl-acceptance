@@ -7,7 +7,14 @@ import re
 import sys
 from pathlib import Path
 
-from emit_evidence import ToolError, cli_entry, run_command, unit_path, write_json
+from emit_evidence import (
+    ToolError,
+    cli_entry,
+    databricks_diagnosis,
+    run_command,
+    unit_path,
+    write_json,
+)
 
 
 def oidc_environment():
@@ -17,6 +24,21 @@ def oidc_environment():
     ):
         raise ToolError("oidc_required", "Se requiere la identidad OIDC del Environment.")
     return dict(os.environ, DATABRICKS_CONFIG_FILE=os.devnull)
+
+
+def _run_bundle(action, arguments, root, env):
+    try:
+        result = run_command(["databricks", "bundle", action, *arguments], root, env)
+    except OSError as error:
+        raise ToolError(
+            "deployment_failed",
+            databricks_diagnosis(action, "Error: No se pudo iniciar la CLI.", ""),
+        ) from error
+    if result.returncode:
+        raise ToolError(
+            "deployment_failed", databricks_diagnosis(action, result.stderr, result.stdout)
+        )
+    return result
 
 
 def deploy_bundle(root, environment, expected_commit_sha, domain, unit, operation="deploy"):
@@ -38,16 +60,10 @@ def deploy_bundle(root, environment, expected_commit_sha, domain, unit, operatio
     env = oidc_environment()
     run_id = None
     for action in ("validate", "deploy"):
-        result = run_command(["databricks", "bundle", action, "-t", environment], root, env)
-        if result.returncode:
-            raise ToolError("deployment_failed", "Falló la validación o despliegue del bundle.")
+        _run_bundle(action, ["-t", environment], root, env)
     if operation != "rollback":
         job = f"etl_{domain.replace('-', '_')}_{unit.replace('-', '_')}"
-        result = run_command(
-            ["databricks", "bundle", "run", "-t", environment, job, "--output", "json"], root, env
-        )
-        if result.returncode:
-            raise ToolError("deployment_failed", "Falló la ejecución del Job aprobado.")
+        result = _run_bundle("run", ["-t", environment, job, "--output", "json"], root, env)
         try:
             run_id = json.loads(result.stdout).get("run_id")
         except (ValueError, AttributeError):
@@ -75,12 +91,22 @@ def main():
     parser.add_argument("--operation", choices=["deploy", "promote", "rollback"], default="deploy")
     parser.add_argument("--output", required=True, help="Fragmento JSON de evidencia.")
     args = parser.parse_args()
-    write_json(
-        args.output,
-        deploy_bundle(
+    try:
+        result = deploy_bundle(
             args.root, args.env, args.expected_commit_sha, args.domain, args.unit, args.operation
-        ),
-    )
+        )
+    except ToolError as error:
+        write_json(
+            args.output,
+            {
+                "status": "failed",
+                "error_code": error.code,
+                "diagnosis": str(error),
+            },
+        )
+        print(str(error))
+        return 1
+    write_json(args.output, result)
     print("Despliegue del commit aprobado completado.")
 
 
