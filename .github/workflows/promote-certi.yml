@@ -58,7 +58,7 @@ jobs:
           enable-cache: false
       - name: Preparar dependencias fijadas
         run: uv sync --frozen
-      - uses: databricks/setup-cli@133b754d18516c0b944f5c40f90a7707611e2723 # v0.267.0
+      - uses: databricks/setup-cli@d6159e42bf2213e1392ee66089e8cb402dd61764 # v1.32.0
       - name: Desplegar y ejecutar el commit aprobado
         run: |
           uv run --frozen python scripts/deploy_databricks_bundle.py --env certi --operation promote --expected-commit-sha "$EXPECTED_SHA" --domain "$ETL_DOMAIN" --unit "$ETL_UNIT" --output artifacts/deployment.json
