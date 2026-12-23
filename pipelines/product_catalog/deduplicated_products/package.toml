@@ -1,0 +1,41 @@
+schema_version = "0.1"
+domain = "product_catalog"
+unit = "deduplicated_products"
+etl_model = "granular"
+timezone = "UTC"
+parameters = {}
+
+[[sources]]
+table = "bronze.raw_products"
+alias = "raw_products"
+
+[[outputs]]
+table = "silver.deduplicated_products"
+layer = "silver"
+primary_key = ["product_id"]
+comparator = "except_all"
+
+[[outputs.columns]]
+name = "product_id"
+data_type = "STRING"
+nullable = false
+
+[[outputs.columns]]
+name = "name"
+data_type = "STRING"
+nullable = false
+
+[[outputs.columns]]
+name = "category"
+data_type = "STRING"
+nullable = false
+
+[[outputs.columns]]
+name = "price_usd"
+data_type = "DECIMAL(10,2)"
+nullable = false
+
+[[outputs.columns]]
+name = "updated_at"
+data_type = "TIMESTAMP"
+nullable = false
