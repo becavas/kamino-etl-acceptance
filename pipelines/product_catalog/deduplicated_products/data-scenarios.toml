@@ -1,0 +1,190 @@
+# Escenarios sintéticos aislados para silver.deduplicated_products.
+# Cada escenario parte de una tabla bronze.raw_products vacía y se compara por EXCEPT ALL
+# bidireccional. Fechas y decimales como texto ISO 8601 UTC; una columna ausente es un nulo.
+
+schema_version = "0.1"
+unit = "deduplicated_products"
+target_table = "silver.deduplicated_products"
+timezone = "UTC"
+comparator = "except_all"
+
+[[scenarios]]
+id = "nominal-ratified-batch-9-rows"
+category = "nominal"
+description = "Lote ratificado de 9 filas: limpieza, deduplicación, desempates y rechazos producen exactamente P-001, P-002, P-003 y P-005."
+input = [
+  { product_id = "  p-001 ", name = "Wireless   Mouse", category = " Accessories ", price_usd = "19.99", updated_at = "2026-12-01T10:00:00Z" },
+  { product_id = "P-001", name = "Wireless Mouse", category = "Accessories", price_usd = "21.50", updated_at = "2026-12-02T09:30:00Z" },
+  { product_id = "P-002", name = "USB-C  Cable", category = "Cables", price_usd = "9.90", updated_at = "2026-12-01T08:00:00Z" },
+  { product_id = "P-003", name = "Laptop Stand", category = "Office", price_usd = "45.00", updated_at = "2026-12-03T12:00:00Z" },
+  { product_id = "p-003", name = "Laptop Stand Pro", category = "Office", price_usd = "49.00", updated_at = "2026-12-03T12:00:00Z" },
+  { product_id = "   ", name = "Orphan Item", category = "Misc", price_usd = "5.00", updated_at = "2026-12-01T07:00:00Z" },
+  { product_id = "P-004", name = "Broken Adapter", category = "Cables", price_usd = "0.00", updated_at = "2026-12-02T11:00:00Z" },
+  { product_id = "P-005", name = "Desk Lamp", category = "Lighting", price_usd = "30.00", updated_at = "2026-12-04T15:45:00Z" },
+  { product_id = "P-005", name = "Ceiling Lamp", category = "Lighting", price_usd = "30.00", updated_at = "2026-12-04T15:45:00Z" },
+]
+expected = [
+  { product_id = "P-001", name = "Wireless Mouse", category = "Accessories", price_usd = "21.50", updated_at = "2026-12-02T09:30:00Z" },
+  { product_id = "P-002", name = "USB-C Cable", category = "Cables", price_usd = "9.90", updated_at = "2026-12-01T08:00:00Z" },
+  { product_id = "P-003", name = "Laptop Stand Pro", category = "Office", price_usd = "49.00", updated_at = "2026-12-03T12:00:00Z" },
+  { product_id = "P-005", name = "Ceiling Lamp", category = "Lighting", price_usd = "30.00", updated_at = "2026-12-04T15:45:00Z" },
+]
+
+[[scenarios]]
+id = "nominal-clean-distinct-products"
+category = "nominal"
+description = "Dos productos ya limpios y con product_id distinto se publican sin cambios."
+input = [
+  { product_id = "P-101", name = "Notebook A5", category = "Stationery", price_usd = "3.25", updated_at = "2026-11-15T09:00:00Z" },
+  { product_id = "P-102", name = "Gel Pen", category = "Stationery", price_usd = "1.10", updated_at = "2026-11-15T09:05:00Z" },
+]
+expected = [
+  { product_id = "P-101", name = "Notebook A5", category = "Stationery", price_usd = "3.25", updated_at = "2026-11-15T09:00:00Z" },
+  { product_id = "P-102", name = "Gel Pen", category = "Stationery", price_usd = "1.10", updated_at = "2026-11-15T09:05:00Z" },
+]
+
+[[scenarios]]
+id = "edge-text-normalization"
+category = "edge"
+description = "Trim, colapso de espacios internos en product_id, name y category, y product_id en mayúsculas."
+input = [
+  { product_id = "  p-201  ", name = "  Mechanical    Keyboard ", category = "  Computer   Peripherals ", price_usd = "89.00", updated_at = "2026-12-05T10:00:00Z" },
+]
+expected = [
+  { product_id = "P-201", name = "Mechanical Keyboard", category = "Computer Peripherals", price_usd = "89.00", updated_at = "2026-12-05T10:00:00Z" },
+]
+
+[[scenarios]]
+id = "edge-product-id-internal-spaces"
+category = "edge"
+description = "Los espacios internos consecutivos de product_id se colapsan a uno solo antes de pasar a mayúsculas."
+input = [
+  { product_id = " p  202 ", name = "Monitor Arm", category = "Office", price_usd = "59.00", updated_at = "2026-12-05T11:00:00Z" },
+]
+expected = [
+  { product_id = "P 202", name = "Monitor Arm", category = "Office", price_usd = "59.00", updated_at = "2026-12-05T11:00:00Z" },
+]
+
+[[scenarios]]
+id = "edge-price-bounds"
+category = "edge"
+description = "El menor precio positivo y el mayor valor representable en DECIMAL(10,2) se conservan."
+input = [
+  { product_id = "P-203", name = "Cable Tie", category = "Accessories", price_usd = "0.01", updated_at = "2026-12-05T12:00:00Z" },
+  { product_id = "P-204", name = "Server Rack", category = "Infrastructure", price_usd = "99999999.99", updated_at = "2026-12-05T12:30:00Z" },
+]
+expected = [
+  { product_id = "P-203", name = "Cable Tie", category = "Accessories", price_usd = "0.01", updated_at = "2026-12-05T12:00:00Z" },
+  { product_id = "P-204", name = "Server Rack", category = "Infrastructure", price_usd = "99999999.99", updated_at = "2026-12-05T12:30:00Z" },
+]
+
+[[scenarios]]
+id = "duplicates-latest-version-wins"
+category = "duplicates"
+description = "Tres versiones del mismo product_id tras normalizar: se conserva la de updated_at más reciente aunque no tenga el mayor precio."
+input = [
+  { product_id = "P-301", name = "Office Chair", category = "Furniture", price_usd = "120.00", updated_at = "2026-12-01T08:00:00Z" },
+  { product_id = "p-301", name = "Office Chair Basic", category = "Furniture", price_usd = "135.00", updated_at = "2026-12-02T08:00:00Z" },
+  { product_id = " p-301 ", name = "Office Chair Plus", category = "Furniture", price_usd = "115.00", updated_at = "2026-12-03T08:00:00Z" },
+]
+expected = [
+  { product_id = "P-301", name = "Office Chair Plus", category = "Furniture", price_usd = "115.00", updated_at = "2026-12-03T08:00:00Z" },
+]
+
+[[scenarios]]
+id = "duplicates-exact-copies"
+category = "duplicates"
+description = "Dos filas idénticas del mismo producto producen una única fila en la salida."
+input = [
+  { product_id = "P-302", name = "Desk Mat", category = "Office", price_usd = "12.00", updated_at = "2026-12-06T09:00:00Z" },
+  { product_id = "P-302", name = "Desk Mat", category = "Office", price_usd = "12.00", updated_at = "2026-12-06T09:00:00Z" },
+]
+expected = [
+  { product_id = "P-302", name = "Desk Mat", category = "Office", price_usd = "12.00", updated_at = "2026-12-06T09:00:00Z" },
+]
+
+[[scenarios]]
+id = "duplicates-tie-higher-price"
+category = "duplicates"
+description = "Empate exacto de updated_at: se conserva el mayor price_usd con comparación numérica, no textual."
+input = [
+  { product_id = "P-303", name = "Mouse Pad", category = "Accessories", price_usd = "9.90", updated_at = "2026-12-06T10:00:00Z" },
+  { product_id = "P-303", name = "Mouse Pad XL", category = "Accessories", price_usd = "10.00", updated_at = "2026-12-06T10:00:00Z" },
+]
+expected = [
+  { product_id = "P-303", name = "Mouse Pad XL", category = "Accessories", price_usd = "10.00", updated_at = "2026-12-06T10:00:00Z" },
+]
+
+[[scenarios]]
+id = "duplicates-tie-lowest-name"
+category = "duplicates"
+description = "Empate exacto de updated_at y price_usd: se conserva el menor name en orden lexicográfico."
+input = [
+  { product_id = "P-304", name = "Beta Hub", category = "Accessories", price_usd = "25.00", updated_at = "2026-12-06T11:00:00Z" },
+  { product_id = "P-304", name = "Alpha Hub", category = "Accessories", price_usd = "25.00", updated_at = "2026-12-06T11:00:00Z" },
+]
+expected = [
+  { product_id = "P-304", name = "Alpha Hub", category = "Accessories", price_usd = "25.00", updated_at = "2026-12-06T11:00:00Z" },
+]
+
+[[scenarios]]
+id = "nulls-product-id-and-price"
+category = "nulls"
+description = "Filas con product_id nulo o price_usd nulo se rechazan; la fila válida se publica."
+input = [
+  { name = "Nameless Key", category = "Misc", price_usd = "4.00", updated_at = "2026-12-07T08:00:00Z" },
+  { product_id = "P-402", name = "Unpriced Lamp", category = "Lighting", updated_at = "2026-12-07T08:10:00Z" },
+  { product_id = "P-403", name = "Webcam", category = "Peripherals", price_usd = "39.00", updated_at = "2026-12-07T08:20:00Z" },
+]
+expected = [
+  { product_id = "P-403", name = "Webcam", category = "Peripherals", price_usd = "39.00", updated_at = "2026-12-07T08:20:00Z" },
+]
+
+[[scenarios]]
+id = "rejection-empty-id-and-non-positive-price"
+category = "rejection"
+description = "Se rechazan product_id vacío o solo espacios y price_usd igual a cero o negativo; la fila válida se publica."
+input = [
+  { product_id = "", name = "Empty Code", category = "Misc", price_usd = "2.00", updated_at = "2026-12-08T08:00:00Z" },
+  { product_id = "    ", name = "Blank Code", category = "Misc", price_usd = "2.00", updated_at = "2026-12-08T08:05:00Z" },
+  { product_id = "P-503", name = "Free Sticker", category = "Promo", price_usd = "0.00", updated_at = "2026-12-08T08:10:00Z" },
+  { product_id = "P-504", name = "Refund Voucher", category = "Promo", price_usd = "-3.50", updated_at = "2026-12-08T08:15:00Z" },
+  { product_id = "P-505", name = "Headset", category = "Audio", price_usd = "59.90", updated_at = "2026-12-08T08:20:00Z" },
+]
+expected = [
+  { product_id = "P-505", name = "Headset", category = "Audio", price_usd = "59.90", updated_at = "2026-12-08T08:20:00Z" },
+]
+
+[[scenarios]]
+id = "rejection-all-invalid"
+category = "rejection"
+description = "Si todas las filas incumplen QR-01 o QR-02, la tabla de salida queda vacía."
+input = [
+  { product_id = "  ", name = "Blank Code", category = "Misc", price_usd = "8.00", updated_at = "2026-12-08T09:00:00Z" },
+  { product_id = "P-512", name = "Negative Item", category = "Misc", price_usd = "-0.01", updated_at = "2026-12-08T09:05:00Z" },
+]
+expected = []
+
+[[scenarios]]
+id = "temporal-utc-year-boundary"
+category = "temporal_utc"
+description = "La versión de 2027-01-01T00:00:00Z es más reciente que la de 2026-12-31T23:59:59Z aunque tenga menor precio y mayor name."
+input = [
+  { product_id = "P-601", name = "Calendar 2026", category = "Stationery", price_usd = "15.00", updated_at = "2026-12-31T23:59:59Z" },
+  { product_id = "P-601", name = "Calendar 2027", category = "Stationery", price_usd = "12.00", updated_at = "2027-01-01T00:00:00Z" },
+]
+expected = [
+  { product_id = "P-601", name = "Calendar 2027", category = "Stationery", price_usd = "12.00", updated_at = "2027-01-01T00:00:00Z" },
+]
+
+[[scenarios]]
+id = "temporal-utc-one-second-difference"
+category = "temporal_utc"
+description = "Una diferencia de un segundo en UTC decide la versión sin aplicar los desempates de precio ni de nombre."
+input = [
+  { product_id = "P-602", name = "Alpha Speaker", category = "Audio", price_usd = "80.00", updated_at = "2026-12-10T12:00:00Z" },
+  { product_id = "P-602", name = "Zeta Speaker", category = "Audio", price_usd = "70.00", updated_at = "2026-12-10T12:00:01Z" },
+]
+expected = [
+  { product_id = "P-602", name = "Zeta Speaker", category = "Audio", price_usd = "70.00", updated_at = "2026-12-10T12:00:01Z" },
+]
