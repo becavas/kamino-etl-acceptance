@@ -1,0 +1,504 @@
+# Escenarios sintéticos e independientes. Una columna ausente en una fila representa un nulo.
+schema_version = "0.1"
+unit = "deduplicated_products"
+target_table = "silver.deduplicated_products"
+timezone = "UTC"
+comparator = "except_all"
+
+# ---------------------------------------------------------------------------
+# nominal
+# ---------------------------------------------------------------------------
+
+[[scenarios]]
+id = "nominal-reference-batch"
+category = "nominal"
+description = "Lote sintético de 9 filas con limpieza, duplicados, empates y rechazos que publica exactamente P-001, P-002, P-003 y P-005."
+
+[[scenarios.input]]
+product_id = "P-001"
+name = "Wireless Mouse"
+category = "Accessories"
+price_usd = "19.90"
+updated_at = "2026-11-01T08:00:00Z"
+
+[[scenarios.input]]
+product_id = "P-003"
+name = "Laptop Stand"
+category = "Office"
+price_usd = "45.00"
+updated_at = "2026-11-04T12:00:00Z"
+
+[[scenarios.input]]
+product_id = " p-001 "
+name = "Wireless   Mouse"
+category = "Accessories"
+price_usd = "21.50"
+updated_at = "2026-11-03T09:15:00Z"
+
+[[scenarios.input]]
+product_id = "P-002"
+name = "  USB-C   Cable "
+category = " Cables "
+price_usd = "9.99"
+updated_at = "2026-11-02T10:00:00Z"
+
+[[scenarios.input]]
+product_id = "P-003"
+name = "Laptop Stand Pro"
+category = "Office"
+price_usd = "49.00"
+updated_at = "2026-11-04T12:00:00Z"
+
+[[scenarios.input]]
+product_id = "P-004"
+name = "Desk Lamp"
+category = "Office"
+price_usd = "0.00"
+updated_at = "2026-11-04T13:00:00Z"
+
+[[scenarios.input]]
+name = "Ghost Item"
+category = "Misc"
+price_usd = "5.00"
+updated_at = "2026-11-04T14:00:00Z"
+
+[[scenarios.input]]
+product_id = "P-005"
+name = "Notebook B"
+category = "Stationery"
+price_usd = "3.50"
+updated_at = "2026-11-05T07:30:00Z"
+
+[[scenarios.input]]
+product_id = "P-005"
+name = "Notebook A"
+category = "Stationery"
+price_usd = "3.50"
+updated_at = "2026-11-05T07:30:00Z"
+
+[[scenarios.expected]]
+product_id = "P-001"
+name = "Wireless Mouse"
+category = "Accessories"
+price_usd = "21.50"
+updated_at = "2026-11-03T09:15:00Z"
+
+[[scenarios.expected]]
+product_id = "P-002"
+name = "USB-C Cable"
+category = "Cables"
+price_usd = "9.99"
+updated_at = "2026-11-02T10:00:00Z"
+
+[[scenarios.expected]]
+product_id = "P-003"
+name = "Laptop Stand Pro"
+category = "Office"
+price_usd = "49.00"
+updated_at = "2026-11-04T12:00:00Z"
+
+[[scenarios.expected]]
+product_id = "P-005"
+name = "Notebook A"
+category = "Stationery"
+price_usd = "3.50"
+updated_at = "2026-11-05T07:30:00Z"
+
+# ---------------------------------------------------------------------------
+# edge
+# ---------------------------------------------------------------------------
+
+[[scenarios]]
+id = "edge-whitespace-and-case-normalization"
+category = "edge"
+description = "Un product_id en minúsculas con espacios exteriores y textos con espacios repetidos se publican normalizados."
+
+[[scenarios.input]]
+product_id = "   e-010  "
+name = "  Ergonomic    Office   Chair  "
+category = "  Office    Furniture "
+price_usd = "189.00"
+updated_at = "2026-08-15T16:45:00Z"
+
+[[scenarios.expected]]
+product_id = "E-010"
+name = "Ergonomic Office Chair"
+category = "Office Furniture"
+price_usd = "189.00"
+updated_at = "2026-08-15T16:45:00Z"
+
+[[scenarios]]
+id = "edge-minimum-positive-price"
+category = "edge"
+description = "El menor precio positivo representable 0.01 y el máximo de DECIMAL(10,2) se conservan sin redondeo."
+
+[[scenarios.input]]
+product_id = "E-020"
+name = "Sticker"
+category = "Stationery"
+price_usd = "0.01"
+updated_at = "2026-08-16T09:00:00Z"
+
+[[scenarios.input]]
+product_id = "E-021"
+name = "Server Rack"
+category = "Hardware"
+price_usd = "99999999.99"
+updated_at = "2026-08-16T09:05:00Z"
+
+[[scenarios.expected]]
+product_id = "E-020"
+name = "Sticker"
+category = "Stationery"
+price_usd = "0.01"
+updated_at = "2026-08-16T09:00:00Z"
+
+[[scenarios.expected]]
+product_id = "E-021"
+name = "Server Rack"
+category = "Hardware"
+price_usd = "99999999.99"
+updated_at = "2026-08-16T09:05:00Z"
+
+[[scenarios]]
+id = "edge-empty-input"
+category = "edge"
+description = "Una entrada sin filas produce una tabla de salida vacía sin error."
+input = []
+expected = []
+
+# ---------------------------------------------------------------------------
+# duplicates
+# ---------------------------------------------------------------------------
+
+[[scenarios]]
+id = "duplicates-latest-updated-at-wins"
+category = "duplicates"
+description = "Tres versiones del mismo producto, con variantes de mayúsculas y espacios en el código, conservan solo la de updated_at más reciente."
+
+[[scenarios.input]]
+product_id = "D-030"
+name = "Coffee Mug"
+category = "Kitchen"
+price_usd = "12.00"
+updated_at = "2026-05-02T10:00:00Z"
+
+[[scenarios.input]]
+product_id = " d-030"
+name = "Coffee Mug Large"
+category = "Kitchen"
+price_usd = "11.00"
+updated_at = "2026-05-03T10:00:00Z"
+
+[[scenarios.input]]
+product_id = "D-030 "
+name = "Coffee Mug Small"
+category = "Kitchen"
+price_usd = "15.00"
+updated_at = "2026-05-01T10:00:00Z"
+
+[[scenarios.expected]]
+product_id = "D-030"
+name = "Coffee Mug Large"
+category = "Kitchen"
+price_usd = "11.00"
+updated_at = "2026-05-03T10:00:00Z"
+
+[[scenarios]]
+id = "duplicates-tie-higher-price-wins"
+category = "duplicates"
+description = "Dos filas con el mismo product_id y el mismo updated_at conservan la de mayor price_usd."
+
+[[scenarios.input]]
+product_id = "D-031"
+name = "Water Bottle"
+category = "Outdoor"
+price_usd = "24.99"
+updated_at = "2026-05-04T08:00:00Z"
+
+[[scenarios.input]]
+product_id = "D-031"
+name = "Water Bottle Steel"
+category = "Outdoor"
+price_usd = "29.99"
+updated_at = "2026-05-04T08:00:00Z"
+
+[[scenarios.input]]
+product_id = "D-031"
+name = "Water Bottle Lite"
+category = "Outdoor"
+price_usd = "19.99"
+updated_at = "2026-05-04T08:00:00Z"
+
+[[scenarios.expected]]
+product_id = "D-031"
+name = "Water Bottle Steel"
+category = "Outdoor"
+price_usd = "29.99"
+updated_at = "2026-05-04T08:00:00Z"
+
+[[scenarios]]
+id = "duplicates-tie-lowest-name-wins"
+category = "duplicates"
+description = "Empate exacto en updated_at y price_usd se resuelve con el menor name limpio en orden lexicográfico."
+
+[[scenarios.input]]
+product_id = "D-032"
+name = "Pencil Set Blue"
+category = "Stationery"
+price_usd = "6.40"
+updated_at = "2026-05-05T11:20:00Z"
+
+[[scenarios.input]]
+product_id = "D-032"
+name = "Pencil  Set Amber"
+category = "Stationery"
+price_usd = "6.40"
+updated_at = "2026-05-05T11:20:00Z"
+
+[[scenarios.input]]
+product_id = "D-032"
+name = "Pencil Set Crimson"
+category = "Stationery"
+price_usd = "6.40"
+updated_at = "2026-05-05T11:20:00Z"
+
+[[scenarios.expected]]
+product_id = "D-032"
+name = "Pencil Set Amber"
+category = "Stationery"
+price_usd = "6.40"
+updated_at = "2026-05-05T11:20:00Z"
+
+[[scenarios]]
+id = "duplicates-identical-rows"
+category = "duplicates"
+description = "Dos filas idénticas del mismo producto publican una única fila, comprobada con EXCEPT ALL."
+
+[[scenarios.input]]
+product_id = "D-033"
+name = "Phone Case"
+category = "Accessories"
+price_usd = "14.00"
+updated_at = "2026-05-06T15:00:00Z"
+
+[[scenarios.input]]
+product_id = "D-033"
+name = "Phone Case"
+category = "Accessories"
+price_usd = "14.00"
+updated_at = "2026-05-06T15:00:00Z"
+
+[[scenarios.expected]]
+product_id = "D-033"
+name = "Phone Case"
+category = "Accessories"
+price_usd = "14.00"
+updated_at = "2026-05-06T15:00:00Z"
+
+# ---------------------------------------------------------------------------
+# nulls
+# ---------------------------------------------------------------------------
+
+[[scenarios]]
+id = "nulls-product-id"
+category = "nulls"
+description = "Una fila con product_id nulo se rechaza (QR-01) y la fila válida del lote se publica."
+
+[[scenarios.input]]
+name = "Orphan Cable"
+category = "Cables"
+price_usd = "7.00"
+updated_at = "2026-04-01T09:00:00Z"
+
+[[scenarios.input]]
+product_id = "N-040"
+name = "HDMI Cable"
+category = "Cables"
+price_usd = "8.50"
+updated_at = "2026-04-01T09:00:00Z"
+
+[[scenarios.expected]]
+product_id = "N-040"
+name = "HDMI Cable"
+category = "Cables"
+price_usd = "8.50"
+updated_at = "2026-04-01T09:00:00Z"
+
+[[scenarios]]
+id = "nulls-price-usd"
+category = "nulls"
+description = "Una fila con price_usd nulo se rechaza (QR-02) y la fila válida del lote se publica."
+
+[[scenarios.input]]
+product_id = "N-041"
+name = "Keyboard"
+category = "Accessories"
+updated_at = "2026-04-02T09:00:00Z"
+
+[[scenarios.input]]
+product_id = "N-042"
+name = "Keyboard Compact"
+category = "Accessories"
+price_usd = "39.00"
+updated_at = "2026-04-02T09:00:00Z"
+
+[[scenarios.expected]]
+product_id = "N-042"
+name = "Keyboard Compact"
+category = "Accessories"
+price_usd = "39.00"
+updated_at = "2026-04-02T09:00:00Z"
+
+# ---------------------------------------------------------------------------
+# rejection
+# ---------------------------------------------------------------------------
+
+[[scenarios]]
+id = "rejection-blank-product-id"
+category = "rejection"
+description = "Un product_id vacío o compuesto solo por espacios queda vacío tras trim y se rechaza (QR-01)."
+
+[[scenarios.input]]
+product_id = "    "
+name = "Blank Code Item"
+category = "Misc"
+price_usd = "10.00"
+updated_at = "2026-03-01T10:00:00Z"
+
+[[scenarios.input]]
+product_id = ""
+name = "Empty Code Item"
+category = "Misc"
+price_usd = "11.00"
+updated_at = "2026-03-01T10:00:00Z"
+
+[[scenarios.input]]
+product_id = "R-050"
+name = "Valid Item"
+category = "Misc"
+price_usd = "12.00"
+updated_at = "2026-03-01T10:00:00Z"
+
+[[scenarios.expected]]
+product_id = "R-050"
+name = "Valid Item"
+category = "Misc"
+price_usd = "12.00"
+updated_at = "2026-03-01T10:00:00Z"
+
+[[scenarios]]
+id = "rejection-non-positive-price"
+category = "rejection"
+description = "Las filas con price_usd igual a 0.00 o negativo se rechazan (QR-02); con solo filas inválidas la salida queda vacía."
+expected = []
+
+[[scenarios.input]]
+product_id = "R-051"
+name = "Free Sample"
+category = "Promotions"
+price_usd = "0.00"
+updated_at = "2026-03-02T10:00:00Z"
+
+[[scenarios.input]]
+product_id = "R-052"
+name = "Refund Adjustment"
+category = "Promotions"
+price_usd = "-12.50"
+updated_at = "2026-03-02T10:00:00Z"
+
+[[scenarios]]
+id = "rejection-excluded-before-dedup"
+category = "rejection"
+description = "Una versión más reciente con price_usd no positivo se rechaza y no desplaza a la versión válida anterior del mismo producto."
+
+[[scenarios.input]]
+product_id = "R-053"
+name = "Tripod"
+category = "Photo"
+price_usd = "35.00"
+updated_at = "2026-03-03T10:00:00Z"
+
+[[scenarios.input]]
+product_id = "R-053"
+name = "Tripod"
+category = "Photo"
+price_usd = "0.00"
+updated_at = "2026-03-04T10:00:00Z"
+
+[[scenarios.expected]]
+product_id = "R-053"
+name = "Tripod"
+category = "Photo"
+price_usd = "35.00"
+updated_at = "2026-03-03T10:00:00Z"
+
+# ---------------------------------------------------------------------------
+# temporal_utc
+# ---------------------------------------------------------------------------
+
+[[scenarios]]
+id = "temporal-utc-year-boundary"
+category = "temporal_utc"
+description = "Entre versiones separadas por el cambio de año en UTC se conserva la posterior aunque llegue primero y tenga menor precio."
+
+[[scenarios.input]]
+product_id = "T-060"
+name = "Calendar 2027"
+category = "Stationery"
+price_usd = "8.00"
+updated_at = "2027-01-01T00:00:00Z"
+
+[[scenarios.input]]
+product_id = "T-060"
+name = "Calendar 2026"
+category = "Stationery"
+price_usd = "9.00"
+updated_at = "2026-12-31T23:59:59Z"
+
+[[scenarios.expected]]
+product_id = "T-060"
+name = "Calendar 2027"
+category = "Stationery"
+price_usd = "8.00"
+updated_at = "2027-01-01T00:00:00Z"
+
+[[scenarios]]
+id = "temporal-utc-one-second-and-leap-day"
+category = "temporal_utc"
+description = "Una diferencia de un segundo en UTC decide la versión y una marca del 29 de febrero se publica intacta en UTC."
+
+[[scenarios.input]]
+product_id = "T-061"
+name = "Desk Clock"
+category = "Home"
+price_usd = "30.00"
+updated_at = "2026-07-10T14:30:00Z"
+
+[[scenarios.input]]
+product_id = "T-061"
+name = "Desk Clock v2"
+category = "Home"
+price_usd = "25.00"
+updated_at = "2026-07-10T14:30:01Z"
+
+[[scenarios.input]]
+product_id = "T-062"
+name = "Leap Planner"
+category = "Stationery"
+price_usd = "13.00"
+updated_at = "2028-02-29T23:59:59Z"
+
+[[scenarios.expected]]
+product_id = "T-061"
+name = "Desk Clock v2"
+category = "Home"
+price_usd = "25.00"
+updated_at = "2026-07-10T14:30:01Z"
+
+[[scenarios.expected]]
+product_id = "T-062"
+name = "Leap Planner"
+category = "Stationery"
+price_usd = "13.00"
+updated_at = "2028-02-29T23:59:59Z"
