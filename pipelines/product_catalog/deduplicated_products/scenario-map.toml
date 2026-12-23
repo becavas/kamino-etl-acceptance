@@ -1,0 +1,104 @@
+schema_version = "0.1"
+unit = "deduplicated_products"
+
+[[mappings]]
+scenario_id = "nominal-clean-distinct-products"
+output_table = "silver.deduplicated_products"
+pytest_nodeid = "tests/test_deduplicated_products.py::test_scenario_matches_oracle[nominal-clean-distinct-products]"
+expected_red = true
+
+[[mappings]]
+scenario_id = "nominal-acceptance-batch-nine-rows"
+output_table = "silver.deduplicated_products"
+pytest_nodeid = "tests/test_deduplicated_products.py::test_scenario_matches_oracle[nominal-acceptance-batch-nine-rows]"
+expected_red = true
+
+[[mappings]]
+scenario_id = "edge-whitespace-and-case-normalization"
+output_table = "silver.deduplicated_products"
+pytest_nodeid = "tests/test_deduplicated_products.py::test_scenario_matches_oracle[edge-whitespace-and-case-normalization]"
+expected_red = true
+
+[[mappings]]
+scenario_id = "edge-price-boundaries"
+output_table = "silver.deduplicated_products"
+pytest_nodeid = "tests/test_deduplicated_products.py::test_scenario_matches_oracle[edge-price-boundaries]"
+expected_red = true
+
+[[mappings]]
+scenario_id = "edge-all-rows-rejected"
+output_table = "silver.deduplicated_products"
+pytest_nodeid = "tests/test_deduplicated_products.py::test_scenario_matches_oracle[edge-all-rows-rejected]"
+expected_red = true
+
+[[mappings]]
+scenario_id = "duplicates-latest-updated-at-wins"
+output_table = "silver.deduplicated_products"
+pytest_nodeid = "tests/test_deduplicated_products.py::test_scenario_matches_oracle[duplicates-latest-updated-at-wins]"
+expected_red = true
+
+[[mappings]]
+scenario_id = "duplicates-normalized-key-collision"
+output_table = "silver.deduplicated_products"
+pytest_nodeid = "tests/test_deduplicated_products.py::test_scenario_matches_oracle[duplicates-normalized-key-collision]"
+expected_red = true
+
+[[mappings]]
+scenario_id = "duplicates-tie-higher-price-wins"
+output_table = "silver.deduplicated_products"
+pytest_nodeid = "tests/test_deduplicated_products.py::test_scenario_matches_oracle[duplicates-tie-higher-price-wins]"
+expected_red = true
+
+[[mappings]]
+scenario_id = "duplicates-tie-lowest-name-wins"
+output_table = "silver.deduplicated_products"
+pytest_nodeid = "tests/test_deduplicated_products.py::test_scenario_matches_oracle[duplicates-tie-lowest-name-wins]"
+expected_red = true
+
+[[mappings]]
+scenario_id = "duplicates-identical-rows"
+output_table = "silver.deduplicated_products"
+pytest_nodeid = "tests/test_deduplicated_products.py::test_scenario_matches_oracle[duplicates-identical-rows]"
+expected_red = true
+
+[[mappings]]
+scenario_id = "nulls-missing-product-id"
+output_table = "silver.deduplicated_products"
+pytest_nodeid = "tests/test_deduplicated_products.py::test_scenario_matches_oracle[nulls-missing-product-id]"
+expected_red = true
+
+[[mappings]]
+scenario_id = "nulls-missing-price"
+output_table = "silver.deduplicated_products"
+pytest_nodeid = "tests/test_deduplicated_products.py::test_scenario_matches_oracle[nulls-missing-price]"
+expected_red = true
+
+[[mappings]]
+scenario_id = "rejection-blank-product-id"
+output_table = "silver.deduplicated_products"
+pytest_nodeid = "tests/test_deduplicated_products.py::test_scenario_matches_oracle[rejection-blank-product-id]"
+expected_red = true
+
+[[mappings]]
+scenario_id = "rejection-non-positive-price"
+output_table = "silver.deduplicated_products"
+pytest_nodeid = "tests/test_deduplicated_products.py::test_scenario_matches_oracle[rejection-non-positive-price]"
+expected_red = true
+
+[[mappings]]
+scenario_id = "rejection-before-deduplication"
+output_table = "silver.deduplicated_products"
+pytest_nodeid = "tests/test_deduplicated_products.py::test_scenario_matches_oracle[rejection-before-deduplication]"
+expected_red = true
+
+[[mappings]]
+scenario_id = "temporal-utc-day-and-year-boundary"
+output_table = "silver.deduplicated_products"
+pytest_nodeid = "tests/test_deduplicated_products.py::test_scenario_matches_oracle[temporal-utc-day-and-year-boundary]"
+expected_red = true
+
+[[mappings]]
+scenario_id = "temporal-utc-exact-tie-resolved"
+output_table = "silver.deduplicated_products"
+pytest_nodeid = "tests/test_deduplicated_products.py::test_scenario_matches_oracle[temporal-utc-exact-tie-resolved]"
+expected_red = true
