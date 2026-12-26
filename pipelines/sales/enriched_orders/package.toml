@@ -1,0 +1,134 @@
+schema_version = "0.2"
+domain = "sales"
+unit = "enriched_orders"
+etl_model = "granular"
+timezone = "UTC"
+parameters = {}
+
+[rerun]
+mode = "idempotent_overwrite"
+
+[[sources]]
+id = "orders"
+kind = "table"
+table = "bronze.orders"
+key = ["order_id"]
+
+[[sources.columns]]
+name = "order_id"
+data_type = "STRING"
+nullable = false
+
+[[sources.columns]]
+name = "customer_id"
+data_type = "STRING"
+nullable = false
+
+[[sources.columns]]
+name = "order_date"
+data_type = "DATE"
+nullable = false
+
+[[sources.columns]]
+name = "order_status"
+data_type = "STRING"
+nullable = false
+
+[[sources.columns]]
+name = "net_amount_usd"
+data_type = "DECIMAL(12,2)"
+nullable = false
+
+[[sources.columns]]
+name = "updated_at"
+data_type = "TIMESTAMP"
+nullable = false
+
+[[sources]]
+id = "customers"
+kind = "table"
+table = "bronze.customers"
+key = ["customer_id"]
+
+[[sources.columns]]
+name = "customer_id"
+data_type = "STRING"
+nullable = true
+
+[[sources.columns]]
+name = "customer_name"
+data_type = "STRING"
+nullable = true
+
+[[sources.columns]]
+name = "customer_segment"
+data_type = "STRING"
+nullable = true
+
+[[sources.columns]]
+name = "country_code"
+data_type = "STRING"
+nullable = true
+
+[[sources.columns]]
+name = "is_active"
+data_type = "BOOLEAN"
+nullable = true
+
+[[sources.columns]]
+name = "updated_at"
+data_type = "TIMESTAMP"
+nullable = true
+
+[[outputs]]
+table = "silver.enriched_orders"
+layer = "silver"
+primary_key = ["order_id"]
+comparator = "except_all"
+
+[[outputs.columns]]
+name = "order_id"
+data_type = "STRING"
+nullable = false
+
+[[outputs.columns]]
+name = "customer_id"
+data_type = "STRING"
+nullable = false
+
+[[outputs.columns]]
+name = "order_date"
+data_type = "DATE"
+nullable = false
+
+[[outputs.columns]]
+name = "order_status"
+data_type = "STRING"
+nullable = false
+
+[[outputs.columns]]
+name = "net_amount_usd"
+data_type = "DECIMAL(12,2)"
+nullable = false
+
+[[outputs.columns]]
+name = "is_known_customer"
+data_type = "BOOLEAN"
+nullable = false
+
+[[outputs.columns]]
+name = "updated_at"
+data_type = "TIMESTAMP"
+nullable = false
+
+[[tasks]]
+task_key = "transform_enriched_orders"
+entrypoint = "src/main.py"
+outputs = ["silver.enriched_orders"]
+depends_on = []
+
+[[tasks]]
+task_key = "check_enriched_orders_quality"
+entrypoint = "src/check_quality.py"
+outputs = []
+depends_on = ["transform_enriched_orders"]
