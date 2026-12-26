@@ -1,22 +1,23 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:factory-v2:schema:data-scenarios:0.1.0",
-  "title": "Escenarios independientes de datos (data-scenarios.toml, mínimo para prueba de concepto)",
+  "title": "Escenarios independientes de datos (data-scenarios.toml, versiones 0.1 y 0.2)",
   "description": "Esquema JSON Schema 2020-12 aplicado al documento TOML parseado de `pipelines/<domain>/<unit>/data-scenarios.toml`. Solo datos sintéticos.",
   "type": "object",
   "additionalProperties": false,
   "required": [
     "schema_version",
     "unit",
-    "target_table",
     "timezone",
-    "comparator",
     "scenarios"
   ],
   "properties": {
     "schema_version": {
       "type": "string",
-      "const": "0.1"
+      "enum": [
+        "0.1",
+        "0.2"
+      ]
     },
     "unit": {
       "type": "string",
@@ -45,108 +46,246 @@
         {
           "contains": {
             "type": "object",
-            "properties": { "category": { "const": "nominal" } },
-            "required": ["category"]
+            "properties": {
+              "category": {
+                "const": "nominal"
+              }
+            },
+            "required": [
+              "category"
+            ]
           }
         },
         {
           "contains": {
             "type": "object",
-            "properties": { "category": { "const": "edge" } },
-            "required": ["category"]
+            "properties": {
+              "category": {
+                "const": "edge"
+              }
+            },
+            "required": [
+              "category"
+            ]
           }
         },
         {
           "contains": {
             "type": "object",
-            "properties": { "category": { "const": "duplicates" } },
-            "required": ["category"]
+            "properties": {
+              "category": {
+                "const": "duplicates"
+              }
+            },
+            "required": [
+              "category"
+            ]
           }
         },
         {
           "contains": {
             "type": "object",
-            "properties": { "category": { "const": "nulls" } },
-            "required": ["category"]
+            "properties": {
+              "category": {
+                "const": "nulls"
+              }
+            },
+            "required": [
+              "category"
+            ]
           }
         },
         {
           "contains": {
             "type": "object",
-            "properties": { "category": { "const": "rejection" } },
-            "required": ["category"]
+            "properties": {
+              "category": {
+                "const": "rejection"
+              }
+            },
+            "required": [
+              "category"
+            ]
           }
         },
         {
           "contains": {
             "type": "object",
-            "properties": { "category": { "const": "temporal_utc" } },
-            "required": ["category"]
+            "properties": {
+              "category": {
+                "const": "temporal_utc"
+              }
+            },
+            "required": [
+              "category"
+            ]
           }
         }
-      ],
-      "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "id",
-          "category",
-          "description",
-          "input",
-          "expected"
-        ],
-        "properties": {
-          "id": {
-            "type": "string",
-            "pattern": "^[a-z0-9][a-z0-9_-]{1,62}$"
-          },
-          "category": {
-            "type": "string",
-            "enum": [
-              "nominal",
-              "edge",
-              "duplicates",
-              "nulls",
-              "rejection",
-              "temporal_utc"
-            ]
-          },
-          "description": {
-            "type": "string",
-            "minLength": 5
-          },
-          "input": {
-            "type": "array",
-            "description": "Filas sintéticas de entrada del escenario.",
-            "items": {
-              "type": "object",
-              "additionalProperties": {
-                "type": [
-                  "string",
-                  "number",
-                  "integer",
-                  "boolean",
-                  "null"
-                ]
+      ]
+    }
+  },
+  "if": {
+    "properties": {
+      "schema_version": {
+        "const": "0.1"
+      }
+    },
+    "required": [
+      "schema_version"
+    ]
+  },
+  "then": {
+    "required": [
+      "target_table",
+      "comparator"
+    ],
+    "properties": {
+      "scenarios": {
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "category",
+            "description",
+            "input",
+            "expected"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_-]{1,62}$"
+            },
+            "category": {
+              "type": "string",
+              "enum": [
+                "nominal",
+                "edge",
+                "duplicates",
+                "nulls",
+                "rejection",
+                "temporal_utc"
+              ]
+            },
+            "description": {
+              "type": "string",
+              "minLength": 5
+            },
+            "input": {
+              "type": "array",
+              "description": "Filas sintéticas de entrada del escenario.",
+              "items": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "number",
+                    "integer",
+                    "boolean",
+                    "null"
+                  ]
+                }
               }
-            }
-          },
-          "expected": {
-            "type": "array",
-            "description": "Filas sintéticas esperadas en la tabla objetivo.",
-            "items": {
-              "type": "object",
-              "additionalProperties": {
-                "type": [
-                  "string",
-                  "number",
-                  "integer",
-                  "boolean",
-                  "null"
-                ]
+            },
+            "expected": {
+              "type": "array",
+              "description": "Filas sintéticas esperadas en la tabla objetivo.",
+              "items": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "number",
+                    "integer",
+                    "boolean",
+                    "null"
+                  ]
+                }
               }
             }
           }
+        }
+      }
+    }
+  },
+  "else": {
+    "properties": {
+      "target_table": false,
+      "comparator": false,
+      "scenarios": {
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "category",
+            "description",
+            "inputs",
+            "expected"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_-]{1,62}$"
+            },
+            "category": {
+              "enum": [
+                "nominal",
+                "edge",
+                "duplicates",
+                "nulls",
+                "rejection",
+                "temporal_utc"
+              ]
+            },
+            "description": {
+              "type": "string",
+              "minLength": 5
+            },
+            "acceptance_batch": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2
+            },
+            "inputs": {
+              "type": "object",
+              "minProperties": 1,
+              "propertyNames": {
+                "pattern": "^[a-z][a-z0-9_]{0,62}$"
+              },
+              "additionalProperties": {
+                "$ref": "#/$defs/rows"
+              }
+            },
+            "expected": {
+              "type": "object",
+              "minProperties": 1,
+              "propertyNames": {
+                "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$"
+              },
+              "additionalProperties": {
+                "$ref": "#/$defs/rows"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "rows": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "propertyNames": {
+          "pattern": "^[a-z][a-z0-9_]{0,62}$"
+        },
+        "additionalProperties": {
+          "type": [
+            "string",
+            "integer",
+            "boolean"
+          ]
         }
       }
     }

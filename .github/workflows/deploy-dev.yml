@@ -19,13 +19,35 @@ run-name: Desplegar DEV ${{ inputs.correlation_key }}
         description: Unidad lógica
         required: true
         type: string
+      fault_injection_id:
+        description: Fallo inyectado autorizado; solo en aceptación
+        required: false
+        default: ''
+        type: string
+      fault_code:
+        description: Código del fallo inyectado; solo en aceptación
+        required: false
+        default: ''
+        type: string
+      dossier_schema:
+        description: Expediente de prueba de la ejecución; vacío en contratos 0.1
+        required: false
+        default: ''
+        type: string
+      contracts_commit_sha:
+        description: Merge de la PR 1, con los contratos aprobados; vacío en 0.1
+        required: false
+        default: ''
+        type: string
 permissions:
   contents: read
 concurrency:
   group: dev-${{ inputs.domain }}-${{ inputs.etl_unit }}
   cancel-in-progress: false
 jobs:
+  # Contratos 0.1: sin expediente.
   deploy:
+    if: inputs.dossier_schema == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: dev
@@ -59,7 +81,12 @@ jobs:
       - name: Preparar dependencias fijadas
         run: uv sync --frozen
       - uses: databricks/setup-cli@d6159e42bf2213e1392ee66089e8cb402dd61764 # v1.32.0
+        id: preparation
       - name: Desplegar y ejecutar el commit aprobado
+        env:
+          FAULT_INJECTION_ID: ${{ inputs.fault_injection_id }}
+          FAULT_CODE: ${{ inputs.fault_code }}
+          ACCEPTANCE_FAULT_INJECTION: ${{ vars.ACCEPTANCE_FAULT_INJECTION }}
         run: |
           uv run --frozen python scripts/deploy_databricks_bundle.py --env dev --operation deploy --expected-commit-sha "$EXPECTED_SHA" --domain "$ETL_DOMAIN" --unit "$ETL_UNIT" --output artifacts/deployment.json
       - name: Verificar datos con lector independiente
@@ -69,11 +96,370 @@ jobs:
           SQL_WAREHOUSE_ID: ${{ secrets.DATABRICKS_SQL_WAREHOUSE_ID }}
         run: |
           uv run --frozen python scripts/verify_data_except_all.py --env dev --unit "$ETL_UNIT" --package "pipelines/$ETL_DOMAIN/$ETL_UNIT/package.toml" --catalog "$BUNDLE_VAR_catalog" --reader-alias oidc_reader_dev --deployment-client-id "$DEPLOY_CLIENT_ID" --warehouse-id "$SQL_WAREHOUSE_ID" --output artifacts/verification.json
+      # Sin preparación no hay uv ni despliegue: jq viene instalado en el runner.
+      - name: Emitir evidencia mínima
+        if: always() && steps.preparation.outcome != 'success'
+        run: |
+          mkdir -p artifacts
+          jq --null-input --arg stage dev '
+            {schema_version: "0.1", correlation_key: env.CORRELATION_KEY, stage: $stage, status: "failed"}
+            + {error_code: "environment_setup_failed", diagnosis: "La preparación del entorno no terminó; revisar el run.", failed_operation: "environment_setup"}
+            + {commit_sha: env.EXPECTED_SHA, generated_at: (now | floor | todate), test_results: [], data_verifications: []}
+          ' > artifacts/factory-evidence-dev.json
       - name: Emitir evidencia
-        if: always()
+        if: always() && steps.preparation.outcome == 'success'
         env:
           JOB_STATUS: ${{ job.status }}
         run: uv run --frozen python scripts/emit_evidence.py --stage dev --correlation-key "$CORRELATION_KEY" --commit-sha "$EXPECTED_SHA" --job-status "$JOB_STATUS" --fragment-dir artifacts --output artifacts/factory-evidence-dev.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: factory-evidence-dev
+          path: artifacts/factory-evidence-dev.json
+          if-no-files-found: error
+  # Contratos 0.2: el Job corre contra el expediente de prueba. Cada job deja sus fragmentos con un
+  # prefijo numérico y `evidence` los une en ese orden; `deployment` y `acceptance_dataset` son
+  # acumulados. El cargador tiene su propio Environment y solo nombra a las otras dos identidades
+  # para darles permisos. Su código y sus dependencias salen siempre de la rama por defecto: el
+  # commit despachado, en `approved/`, solo aporta contratos y escenarios.
+  load_1:
+    if: inputs.dossier_schema != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: dev-loader
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: read
+    outputs:
+      catalog_name: ${{ steps.load.outputs.catalog_name }}
+      batch_count: ${{ steps.load.outputs.batch_count }}
+      loaded_batch: ${{ steps.load.outputs.loaded_batch }}
+    env:
+      DATABRICKS_AUTH_TYPE: github-oidc
+      DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+      DATABRICKS_CLIENT_ID: ${{ secrets.DATABRICKS_LOADER_CLIENT_ID }}
+      EXPECTED_SHA: ${{ inputs.expected_commit_sha }}
+      CONTRACTS_SHA: ${{ inputs.contracts_commit_sha }}
+      ETL_DOMAIN: ${{ inputs.domain }}
+      ETL_UNIT: ${{ inputs.etl_unit }}
+      DOSSIER_SCHEMA: ${{ inputs.dossier_schema }}
+      DOSSIER_CATALOG: ${{ vars.DATABRICKS_CATALOG }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      DISPATCHER: ${{ vars.DATASET_DISPATCHER }}
+    steps:
+      - name: Preparar rutas temporales
+        run: |
+          echo "UV_PROJECT_ENVIRONMENT=$RUNNER_TEMP/etl-venv" >> "$GITHUB_ENV"
+          echo "RUFF_CACHE_DIR=$RUNNER_TEMP/ruff-cache" >> "$GITHUB_ENV"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: refs/heads/${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      # El historial completo permite comprobar los merges de las PR 1 y 2.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ inputs.expected_commit_sha }}
+          path: approved
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: '0.13.9'
+          require-checksums: true
+          python-version: '3.13'
+          enable-cache: false
+      - name: Preparar dependencias fijadas
+        run: uv sync --frozen
+      - uses: databricks/setup-cli@d6159e42bf2213e1392ee66089e8cb402dd61764 # v1.32.0
+        id: preparation
+      - name: Cargar la entrada y la respuesta esperada
+        id: load
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPLOY_CLIENT_ID: ${{ secrets.DATABRICKS_DEPLOY_CLIENT_ID }}
+          READER_CLIENT_ID: ${{ secrets.DATABRICKS_READER_CLIENT_ID }}
+          SQL_WAREHOUSE_ID: ${{ secrets.DATABRICKS_SQL_WAREHOUSE_ID }}
+        run: |
+          uv run --frozen python scripts/load_acceptance_dataset.py --batch 1 --root approved --default-branch "$DEFAULT_BRANCH" --dispatcher "$DISPATCHER" --expected-commit-sha "$EXPECTED_SHA" --contracts-commit-sha "$CONTRACTS_SHA" --domain "$ETL_DOMAIN" --unit "$ETL_UNIT" --dossier-catalog "$DOSSIER_CATALOG" --dossier-schema "$DOSSIER_SCHEMA" --loader-alias oidc_loader_dev --deployment-client-id "$DEPLOY_CLIENT_ID" --reader-client-id "$READER_CLIENT_ID" --warehouse-id "$SQL_WAREHOUSE_ID" --output artifacts/10-load-1.json
+      - name: Anotar la preparación fallida
+        if: always() && steps.preparation.outcome != 'success'
+        run: |
+          mkdir -p artifacts
+          echo '{"status": "failed", "error_code": "environment_setup_failed", "diagnosis": "La preparación del entorno no terminó; revisar el run.", "failed_operation": "environment_setup"}' > artifacts/10-setup.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: dev-fragment-1-load-1
+          path: artifacts/*.json
+          if-no-files-found: warn
+  deploy_run:
+    if: inputs.dossier_schema != ''
+    needs: load_1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: dev
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      DATABRICKS_AUTH_TYPE: github-oidc
+      DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+      DATABRICKS_CLIENT_ID: ${{ secrets.DATABRICKS_DEPLOY_CLIENT_ID }}
+      BUNDLE_VAR_catalog: ${{ vars.DATABRICKS_CATALOG }}
+      EXPECTED_SHA: ${{ inputs.expected_commit_sha }}
+      CORRELATION_KEY: ${{ inputs.correlation_key }}
+      ETL_DOMAIN: ${{ inputs.domain }}
+      ETL_UNIT: ${{ inputs.etl_unit }}
+      DOSSIER_SCHEMA: ${{ inputs.dossier_schema }}
+      DOSSIER_CATALOG: ${{ needs.load_1.outputs.catalog_name }}
+      LOADED_BATCH: ${{ needs.load_1.outputs.loaded_batch }}
+    steps:
+      - name: Preparar rutas temporales
+        run: |
+          echo "UV_PROJECT_ENVIRONMENT=$RUNNER_TEMP/etl-venv" >> "$GITHUB_ENV"
+          echo "RUFF_CACHE_DIR=$RUNNER_TEMP/ruff-cache" >> "$GITHUB_ENV"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ inputs.expected_commit_sha }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: '0.13.9'
+          require-checksums: true
+          python-version: '3.13'
+          enable-cache: false
+      - name: Preparar dependencias fijadas
+        run: uv sync --frozen
+      - uses: databricks/setup-cli@d6159e42bf2213e1392ee66089e8cb402dd61764 # v1.32.0
+        id: preparation
+      - name: Comprobar el expediente con lector independiente
+        env:
+          DATABRICKS_CLIENT_ID: ${{ secrets.DATABRICKS_READER_CLIENT_ID }}
+          DEPLOY_CLIENT_ID: ${{ secrets.DATABRICKS_DEPLOY_CLIENT_ID }}
+          SQL_WAREHOUSE_ID: ${{ secrets.DATABRICKS_SQL_WAREHOUSE_ID }}
+        run: |
+          uv run --frozen python scripts/verify_data_except_all.py --check-dossier --env dev --unit "$ETL_UNIT" --package "pipelines/$ETL_DOMAIN/$ETL_UNIT/package.toml" --catalog "$DOSSIER_CATALOG" --dossier-schema "$DOSSIER_SCHEMA" --reader-alias oidc_reader_dev --deployment-client-id "$DEPLOY_CLIENT_ID" --warehouse-id "$SQL_WAREHOUSE_ID" --output artifacts/20-dossier.json
+      - name: Desplegar y ejecutar el commit aprobado
+        env:
+          FAULT_INJECTION_ID: ${{ inputs.fault_injection_id }}
+          FAULT_CODE: ${{ inputs.fault_code }}
+          ACCEPTANCE_FAULT_INJECTION: ${{ vars.ACCEPTANCE_FAULT_INJECTION }}
+        run: |
+          uv run --frozen python scripts/deploy_databricks_bundle.py --env dev --operation deploy --expected-commit-sha "$EXPECTED_SHA" --domain "$ETL_DOMAIN" --unit "$ETL_UNIT" --dossier-catalog "$DOSSIER_CATALOG" --dossier-schema "$DOSSIER_SCHEMA" --batch "$LOADED_BATCH" --output artifacts/21-deployment.json
+      # Con dos lotes, la comparación espera a la corrida de la segunda carga.
+      - name: Verificar datos con lector independiente
+        if: needs.load_1.outputs.batch_count == '1'
+        env:
+          DATABRICKS_CLIENT_ID: ${{ secrets.DATABRICKS_READER_CLIENT_ID }}
+          DEPLOY_CLIENT_ID: ${{ secrets.DATABRICKS_DEPLOY_CLIENT_ID }}
+          SQL_WAREHOUSE_ID: ${{ secrets.DATABRICKS_SQL_WAREHOUSE_ID }}
+        run: |
+          uv run --frozen python scripts/verify_data_except_all.py --env dev --unit "$ETL_UNIT" --package "pipelines/$ETL_DOMAIN/$ETL_UNIT/package.toml" --catalog "$DOSSIER_CATALOG" --dossier-schema "$DOSSIER_SCHEMA" --deployment artifacts/21-deployment.json --reader-alias oidc_reader_dev --deployment-client-id "$DEPLOY_CLIENT_ID" --warehouse-id "$SQL_WAREHOUSE_ID" --output artifacts/22-verification.json
+      - name: Anotar la preparación fallida
+        if: always() && steps.preparation.outcome != 'success'
+        run: |
+          mkdir -p artifacts
+          echo '{"status": "failed", "error_code": "environment_setup_failed", "diagnosis": "La preparación del entorno no terminó; revisar el run.", "failed_operation": "environment_setup"}' > artifacts/20-setup.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: dev-fragment-2-deploy-run
+          path: artifacts/*.json
+          if-no-files-found: warn
+  load_2:
+    if: needs.load_1.outputs.batch_count == '2'
+    needs: [load_1, deploy_run]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: dev-loader
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: read
+    outputs:
+      loaded_batch: ${{ steps.load.outputs.loaded_batch }}
+    env:
+      DATABRICKS_AUTH_TYPE: github-oidc
+      DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+      DATABRICKS_CLIENT_ID: ${{ secrets.DATABRICKS_LOADER_CLIENT_ID }}
+      EXPECTED_SHA: ${{ inputs.expected_commit_sha }}
+      CONTRACTS_SHA: ${{ inputs.contracts_commit_sha }}
+      ETL_DOMAIN: ${{ inputs.domain }}
+      ETL_UNIT: ${{ inputs.etl_unit }}
+      DOSSIER_SCHEMA: ${{ inputs.dossier_schema }}
+      DOSSIER_CATALOG: ${{ vars.DATABRICKS_CATALOG }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      DISPATCHER: ${{ vars.DATASET_DISPATCHER }}
+    steps:
+      - name: Preparar rutas temporales
+        run: |
+          echo "UV_PROJECT_ENVIRONMENT=$RUNNER_TEMP/etl-venv" >> "$GITHUB_ENV"
+          echo "RUFF_CACHE_DIR=$RUNNER_TEMP/ruff-cache" >> "$GITHUB_ENV"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: refs/heads/${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ inputs.expected_commit_sha }}
+          path: approved
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: '0.13.9'
+          require-checksums: true
+          python-version: '3.13'
+          enable-cache: false
+      - name: Preparar dependencias fijadas
+        run: uv sync --frozen
+      - uses: databricks/setup-cli@d6159e42bf2213e1392ee66089e8cb402dd61764 # v1.32.0
+        id: preparation
+      - name: Cargar el segundo lote
+        id: load
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPLOY_CLIENT_ID: ${{ secrets.DATABRICKS_DEPLOY_CLIENT_ID }}
+          READER_CLIENT_ID: ${{ secrets.DATABRICKS_READER_CLIENT_ID }}
+          SQL_WAREHOUSE_ID: ${{ secrets.DATABRICKS_SQL_WAREHOUSE_ID }}
+        run: |
+          uv run --frozen python scripts/load_acceptance_dataset.py --batch 2 --root approved --default-branch "$DEFAULT_BRANCH" --dispatcher "$DISPATCHER" --expected-commit-sha "$EXPECTED_SHA" --contracts-commit-sha "$CONTRACTS_SHA" --domain "$ETL_DOMAIN" --unit "$ETL_UNIT" --dossier-catalog "$DOSSIER_CATALOG" --dossier-schema "$DOSSIER_SCHEMA" --loader-alias oidc_loader_dev --deployment-client-id "$DEPLOY_CLIENT_ID" --reader-client-id "$READER_CLIENT_ID" --warehouse-id "$SQL_WAREHOUSE_ID" --output artifacts/30-load-2.json
+      - name: Anotar la preparación fallida
+        if: always() && steps.preparation.outcome != 'success'
+        run: |
+          mkdir -p artifacts
+          echo '{"status": "failed", "error_code": "environment_setup_failed", "diagnosis": "La preparación del entorno no terminó; revisar el run.", "failed_operation": "environment_setup"}' > artifacts/30-setup.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: dev-fragment-3-load-2
+          path: artifacts/*.json
+          if-no-files-found: warn
+  run_2:
+    if: needs.load_1.outputs.batch_count == '2'
+    needs: [load_1, deploy_run, load_2]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: dev
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      DATABRICKS_AUTH_TYPE: github-oidc
+      DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+      DATABRICKS_CLIENT_ID: ${{ secrets.DATABRICKS_DEPLOY_CLIENT_ID }}
+      BUNDLE_VAR_catalog: ${{ vars.DATABRICKS_CATALOG }}
+      EXPECTED_SHA: ${{ inputs.expected_commit_sha }}
+      CORRELATION_KEY: ${{ inputs.correlation_key }}
+      ETL_DOMAIN: ${{ inputs.domain }}
+      ETL_UNIT: ${{ inputs.etl_unit }}
+      DOSSIER_SCHEMA: ${{ inputs.dossier_schema }}
+      DOSSIER_CATALOG: ${{ needs.load_1.outputs.catalog_name }}
+      LOADED_BATCH: ${{ needs.load_2.outputs.loaded_batch }}
+    steps:
+      - name: Preparar rutas temporales
+        run: |
+          echo "UV_PROJECT_ENVIRONMENT=$RUNNER_TEMP/etl-venv" >> "$GITHUB_ENV"
+          echo "RUFF_CACHE_DIR=$RUNNER_TEMP/ruff-cache" >> "$GITHUB_ENV"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ inputs.expected_commit_sha }}
+          persist-credentials: false
+      # Las corridas anteriores del mismo run: esta se añade a ellas. `artifacts/` no ensucia Git.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: dev-fragment-2-deploy-run
+          path: artifacts/previous
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: '0.13.9'
+          require-checksums: true
+          python-version: '3.13'
+          enable-cache: false
+      - name: Preparar dependencias fijadas
+        run: uv sync --frozen
+      - uses: databricks/setup-cli@d6159e42bf2213e1392ee66089e8cb402dd61764 # v1.32.0
+        id: preparation
+      - name: Ejecutar otra vez tras la segunda carga
+        run: |
+          uv run --frozen python scripts/deploy_databricks_bundle.py --env dev --operation deploy --expected-commit-sha "$EXPECTED_SHA" --domain "$ETL_DOMAIN" --unit "$ETL_UNIT" --dossier-catalog "$DOSSIER_CATALOG" --dossier-schema "$DOSSIER_SCHEMA" --batch "$LOADED_BATCH" --previous artifacts/previous/21-deployment.json --output artifacts/40-deployment.json
+      - name: Verificar datos con lector independiente
+        env:
+          DATABRICKS_CLIENT_ID: ${{ secrets.DATABRICKS_READER_CLIENT_ID }}
+          DEPLOY_CLIENT_ID: ${{ secrets.DATABRICKS_DEPLOY_CLIENT_ID }}
+          SQL_WAREHOUSE_ID: ${{ secrets.DATABRICKS_SQL_WAREHOUSE_ID }}
+        run: |
+          uv run --frozen python scripts/verify_data_except_all.py --env dev --unit "$ETL_UNIT" --package "pipelines/$ETL_DOMAIN/$ETL_UNIT/package.toml" --catalog "$DOSSIER_CATALOG" --dossier-schema "$DOSSIER_SCHEMA" --deployment artifacts/40-deployment.json --reader-alias oidc_reader_dev --deployment-client-id "$DEPLOY_CLIENT_ID" --warehouse-id "$SQL_WAREHOUSE_ID" --output artifacts/41-verification.json
+      - name: Anotar la preparación fallida
+        if: always() && steps.preparation.outcome != 'success'
+        run: |
+          mkdir -p artifacts
+          echo '{"status": "failed", "error_code": "environment_setup_failed", "diagnosis": "La preparación del entorno no terminó; revisar el run.", "failed_operation": "environment_setup"}' > artifacts/40-setup.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: dev-fragment-4-run-2
+          path: artifacts/*.json
+          if-no-files-found: warn
+  # Con un solo lote, `load_2` y `run_2` se omiten: sin `always()` este job también se omitiría.
+  evidence:
+    if: always() && inputs.dossier_schema != ''
+    needs: [load_1, deploy_run, load_2, run_2]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      EXPECTED_SHA: ${{ inputs.expected_commit_sha }}
+      CORRELATION_KEY: ${{ inputs.correlation_key }}
+    steps:
+      - name: Preparar rutas temporales
+        run: |
+          echo "UV_PROJECT_ENVIRONMENT=$RUNNER_TEMP/etl-venv" >> "$GITHUB_ENV"
+          echo "RUFF_CACHE_DIR=$RUNNER_TEMP/ruff-cache" >> "$GITHUB_ENV"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ inputs.expected_commit_sha }}
+          persist-credentials: false
+      # Sin fragmentos se publica igualmente la evidencia, pero nunca como terminada.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        id: fragments
+        continue-on-error: true
+        with:
+          pattern: dev-fragment-*
+          path: artifacts
+          merge-multiple: true
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: '0.13.9'
+          require-checksums: true
+          python-version: '3.13'
+          enable-cache: false
+      - name: Preparar dependencias fijadas
+        id: preparation
+        run: uv sync --frozen
+      # Un job omitido que tocaba cuenta como fallo, y también un fragmento de carga perdido.
+      - name: Emitir evidencia
+        if: always() && steps.preparation.outcome == 'success'
+        env:
+          JOB_STATUS: >-
+            ${{ steps.fragments.outcome == 'success'
+            && needs.load_1.result == 'success' && needs.deploy_run.result == 'success'
+            && (needs.load_1.outputs.batch_count == '1'
+            || (needs.load_2.result == 'success' && needs.run_2.result == 'success'))
+            && 'success' || 'failure' }}
+        run: uv run --frozen python scripts/emit_evidence.py --stage dev --correlation-key "$CORRELATION_KEY" --commit-sha "$EXPECTED_SHA" --job-status "$JOB_STATUS" --require-dataset --fragment-dir artifacts --output artifacts/factory-evidence-dev.json
+      # Sin preparación no hay uv: jq viene instalado en el runner.
+      - name: Emitir evidencia mínima
+        if: always() && steps.preparation.outcome != 'success'
+        run: |
+          mkdir -p artifacts
+          jq --null-input --arg stage dev '
+            {schema_version: "0.1", correlation_key: env.CORRELATION_KEY, stage: $stage, status: "failed"}
+            + {error_code: "environment_setup_failed", diagnosis: "La preparación del entorno no terminó; revisar el run.", failed_operation: "environment_setup"}
+            + {commit_sha: env.EXPECTED_SHA, generated_at: (now | floor | todate), test_results: [], data_verifications: []}
+          ' > artifacts/factory-evidence-dev.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:

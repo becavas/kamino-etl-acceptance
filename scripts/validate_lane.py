@@ -194,4 +194,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(cli_entry(main))
+    sys.exit(cli_entry(main, "lane_check"))

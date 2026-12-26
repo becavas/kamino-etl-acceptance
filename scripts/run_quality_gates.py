@@ -11,6 +11,7 @@ from emit_evidence import (
     cli_entry,
     failure_message,
     load_document,
+    public_cause,
     read_junit,
     run_command,
     unit_path,
@@ -82,20 +83,26 @@ def inspect_store(temporary, package, env):
     from urllib.parse import unquote, urlparse
 
     warehouse = temporary / "warehouse"
+    tables = [
+        item["table"]
+        for item in package["sources"]
+        if "kind" not in item or item["kind"] == "table"
+    ] + [item["table"] for item in package["outputs"]]
+    if package.get("schema_version") == "0.2" and any(
+        item.get("kind") == "volume" for item in package["sources"]
+    ):
+        tables.append(package["outputs"][0]["table"] + "__staging")
     allowed = {
-        item["table"]: warehouse
-        / (item["table"].split(".")[0] + ".db")
-        / item["table"].split(".")[1]
-        for item in package["sources"] + package["outputs"]
+        name: warehouse / (name.split(".")[0] + ".db") / name.split(".")[1] for name in tables
     }
+    inspection_failed = False
     if (temporary / "metastore").exists():
         report = temporary / "catalog.json"
         process = run_command(
             [sys.executable, "-I", "-c", INSPECT_CATALOG, str(report)], temporary, env
         )
-        if process.returncode or not report.is_file():
-            return True
-        for item in load_document(report):
+        inspection_failed = bool(process.returncode or not report.is_file())
+        for item in [] if inspection_failed else load_document(report):
             location = Path(unquote(urlparse(item["location"]).path)).resolve()
             if item["table"] not in allowed or location != allowed[item["table"]].resolve():
                 return True
@@ -106,10 +113,12 @@ def inspect_store(temporary, package, env):
         ):
             return True
     # Las rutas directas relativas se crean en un cwd vacío, separado del código.
-    return any(
+    if any(
         path.is_symlink() or (path.is_file() and path.name != "derby.log")
         for path in (temporary / "work").rglob("*")
-    )
+    ):
+        return True
+    return None if inspection_failed else False
 
 
 def run_quality(root, domain, unit, tests_only=False):
@@ -143,6 +152,7 @@ def run_quality(root, domain, unit, tests_only=False):
             }
         )
     violation = False
+    environment_error = False
     if not tests_only:
         with tempfile.TemporaryDirectory(prefix="etl-quality-") as temporary:
             temporary = Path(temporary)
@@ -158,7 +168,7 @@ def run_quality(root, domain, unit, tests_only=False):
                 f"--rootdir={directory}",
                 "-p",
                 "no:cacheprovider",
-                f"--basetemp={work / 'fixtures'}",
+                f"--basetemp={temporary / 'fixtures'}",
                 str(directory / "tests"),
                 f"--junitxml={report}",
                 "-o",
@@ -168,9 +178,13 @@ def run_quality(root, domain, unit, tests_only=False):
             violation = inspect_store(temporary, package, env)
             cases = read_junit(report) if report.exists() else []
             failed = []
+            failure_messages = []
             for case in cases:
                 status = "error" if case.find("error") is not None else "failed"
                 if case.find("error") is not None or case.find("failure") is not None:
+                    node = case.find(status if status == "error" else "failure")
+                    # Solo se inspecciona localmente. La evidencia conserva el mensaje saneado.
+                    failure_messages.append(node.get("message", "").lower())
                     failed.append(
                         {
                             "case": case.get("classname", "") + "::" + case.get("name", "caso"),
@@ -178,8 +192,29 @@ def run_quality(root, domain, unit, tests_only=False):
                             "message": failure_message(case),
                         }
                     )
+            # Un JUnit incompleto, un error de fixture o un fallo al inspeccionar
+            # el catálogo no acreditan un defecto de la ETL.
+            environment_error = (
+                violation is None
+                or not cases
+                or process.returncode not in {0, 1, 5}
+                or any(case.find("error") is not None for case in cases)
+                or any(
+                    marker in message
+                    for message in failure_messages
+                    for marker in (
+                        "java_gateway_exited",
+                        "py4jnetworkerror",
+                        "connectionrefusederror",
+                        "closedchannelexception",
+                        "operation not permitted",
+                        "connection reset",
+                    )
+                )
+            )
             is_green = (
-                process.returncode == 0
+                not environment_error
+                and process.returncode == 0
                 and bool(cases)
                 and not failed
                 and not any(case.find("skipped") is not None for case in cases)
@@ -196,18 +231,25 @@ def run_quality(root, domain, unit, tests_only=False):
                     "executed_at": utc_now(),
                 }
             )
-    error = (
-        "output_contract_violation"
-        if violation
-        else ("fixable_defect" if any(item["result"] != "green" for item in results) else None)
-    )
+    error, diagnosis = None, "Puertas de calidad superadas."
+    if violation:
+        error = "output_contract_violation"
+        diagnosis = "El código escribió fuera de las tablas declaradas."
+    elif any(item["suite"] == "ruff" and item["result"] != "green" for item in results):
+        error = "fixable_defect"
+        diagnosis = "Ruff encontró defectos de estilo o de formato."
+    elif environment_error:
+        error = "test_environment_error"
+        diagnosis = public_cause(error)
+    elif any(item["result"] != "green" for item in results):
+        error = "fixable_defect"
+        diagnosis = "Hay pruebas fallidas u omitidas."
     return {
         "test_results": results,
         "status": "failed" if error else "completed",
         "error_code": error,
-        "diagnosis": "Puertas de calidad superadas."
-        if not error
-        else "Falló una puerta de calidad.",
+        "diagnosis": diagnosis,
+        "failed_operation": "quality_gates" if error else None,
     }
 
 
@@ -234,4 +276,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(cli_entry(main))
+    sys.exit(cli_entry(main, "quality_gates"))

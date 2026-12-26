@@ -25,7 +25,12 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Proteger configuración del CI
-        run: git diff --exit-code "$BASE_SHA" "$EXPECTED_SHA" -- scripts schemas .github pyproject.toml uv.lock databricks.yml openspec/config.yaml tools/openspec
+        id: ci_config
+        run: |
+          status=0
+          git diff --exit-code "$BASE_SHA" "$EXPECTED_SHA" -- scripts schemas .github pyproject.toml uv.lock databricks.yml openspec/config.yaml tools/openspec || status=$?
+          if [ "$status" -eq 1 ]; then echo "changed=true" >> "$GITHUB_OUTPUT"; fi
+          exit "$status"
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: '0.13.9'
@@ -47,6 +52,7 @@ jobs:
           (cd "$RUNNER_TEMP/openspec-install" && npm ci --prefix tools/openspec --ignore-scripts --no-audit --no-fund)
           echo "$RUNNER_TEMP/openspec-install/tools/openspec/node_modules/.bin" >> "$GITHUB_PATH"
       - name: Descargar los JAR de Delta fijados por huella
+        id: preparation
         run: |
           jars="$RUNNER_TEMP/delta-jars"
           mkdir -p "$jars"
@@ -63,12 +69,30 @@ jobs:
         run: uv run --frozen python scripts/check_pr.py --branch "$HEAD_REF" --base "$BASE_SHA" --check lane --output "${RUNNER_TEMP}/etl-evidence/lane.json"
       - name: Validar contratos
         run: uv run --frozen python scripts/check_pr.py --branch "$HEAD_REF" --base "$BASE_SHA" --check contracts --output "${RUNNER_TEMP}/etl-evidence/contracts.json"
+      - name: Validar sintaxis CSV de aceptación
+        run: uv run --frozen python scripts/check_pr.py --branch "$HEAD_REF" --base "$BASE_SHA" --check csv --output "${RUNNER_TEMP}/etl-evidence/csv.json"
       - name: Validar OpenSpec
         run: uv run --frozen python scripts/check_pr.py --branch "$HEAD_REF" --base "$BASE_SHA" --check openspec --output "${RUNNER_TEMP}/etl-evidence/openspec.json"
       - name: Ejecutar Ruff y pytest
         run: uv run --frozen python scripts/check_pr.py --branch "$HEAD_REF" --base "$BASE_SHA" --check quality --output "${RUNNER_TEMP}/etl-evidence/quality.json"
+      # Sin preparación no hay uv ni comprobaciones: jq viene en el runner y no usa código de la PR.
+      - name: Emitir evidencia mínima
+        if: always() && steps.preparation.outcome != 'success'
+        env:
+          CONFIG_CHANGED: ${{ steps.ci_config.outputs.changed }}
+        run: |
+          mkdir -p artifacts
+          jq --null-input --arg stage ci_pr2 '
+            {schema_version: "0.1", correlation_key: env.CORRELATION_KEY, stage: $stage, status: "failed"}
+            + (if env.CONFIG_CHANGED == "true" then
+                {error_code: "ci_config_changed", diagnosis: "La PR modifica la configuración protegida del CI.", failed_operation: "ci_config_check"}
+              else
+                {error_code: "environment_setup_failed", diagnosis: "La preparación del entorno no terminó; revisar el run.", failed_operation: "environment_setup"}
+              end)
+            + {commit_sha: env.EXPECTED_SHA, generated_at: (now | floor | todate), test_results: [], data_verifications: []}
+          ' > artifacts/factory-evidence-ci_pr2.json
       - name: Emitir evidencia
-        if: always()
+        if: always() && steps.preparation.outcome == 'success'
         env:
           JOB_STATUS: ${{ job.status }}
         run: uv run --frozen python scripts/emit_evidence.py --stage ci_pr2 --correlation-key "$CORRELATION_KEY" --commit-sha "$EXPECTED_SHA" --job-status "$JOB_STATUS" --fragment-dir "$RUNNER_TEMP/etl-evidence" --output artifacts/factory-evidence-ci_pr2.json

@@ -19,9 +19,100 @@ DATABRICKS_ERROR_MESSAGES = {
     "deploy": "Falló el despliegue del bundle.",
     "run": "Falló la ejecución del Job aprobado.",
 }
+DATABRICKS_CLI_MISSING = "No se pudo iniciar la CLI."
+DATABRICKS_UNCLASSIFIED = "Causa sin clasificar; el detalle está en el log del run."
+DATABRICKS_UNREADABLE = "La CLI devolvió una respuesta ilegible."
+DATABRICKS_NETWORK = "Falló la conexión de red."
+DATABRICKS_TIMEOUT = "Se agotó el tiempo de espera."
+DATABRICKS_THROTTLED = "Databricks limitó la frecuencia de las peticiones."
+DATABRICKS_SERVER_ERROR = "Databricks devolvió un error del servidor."
+DATABRICKS_TRANSIENT = (
+    DATABRICKS_NETWORK,
+    DATABRICKS_TIMEOUT,
+    DATABRICKS_THROTTLED,
+    DATABRICKS_SERVER_ERROR,
+)
+# Código HTTP en los formatos fijos de la CLI 1.32.0 (cmd/root/api_error.go y
+# libs/diag/sdk_error.go) y de su SDK (httpclient/errors.go). Si la API manda un mensaje, la CLI
+# puede imprimir solo ese texto: sin código no hay indisponibilidad probada.
+DATABRICKS_HTTP_STATUS = re.compile(
+    r"\AError: (?:API request failed with|http) (\d{3})\b"
+    r"|^Endpoint: .*\nHTTP Status: (\d{3})\b",
+    re.MULTILINE,
+)
+# Error de transporte de Go: método, URL entre comillas y causa cerrada. Delante solo se admite el
+# prefijo fijo que la CLI añade al lanzar el Job (bundle/run/jobs.go, L163-165).
+DATABRICKS_TRANSPORT = re.compile(
+    r"Error: (?:cannot start job: )?"
+    r'(?:Get|Head|Post|Put|Patch|Delete) "https?://[^"\s]+": (.+)'
+)
+DATABRICKS_TRANSPORT_CAUSES = (
+    (
+        DATABRICKS_NETWORK,
+        r"connection refused|(?:dial|read|write) tcp\b.*: (?:connection refused"
+        r"|connection reset by peer|network is unreachable|no route to host|no such host)",
+    ),
+    (
+        DATABRICKS_TIMEOUT,
+        r"request timed out after \S+ of inactivity|(?:dial|read|write) tcp\b.*: i/o timeout"
+        r"|context deadline exceeded(?: \(Client\.Timeout [^)]*\))?"
+        r"|net/http: (?:TLS handshake timeout|timeout awaiting response headers)",
+    ),
+)
+# Estado final del Job según la CLI (bundle/run/jobs.go): Databricks sí respondió.
+DATABRICKS_JOB_RESULT = re.compile(
+    r"^Error: run (?:failed|timed out|skipped|canceled):|\bTask \S+ failed!$", re.MULTILINE
+)
+# Clases por texto, en orden de prioridad: solo eligen la frase, nunca el código. Solo se publica
+# la frase: el texto puede llevar hosts, identidades o rutas y no sale del log del run.
+DATABRICKS_ERROR_CLASSES = (
+    (
+        DATABRICKS_NETWORK,
+        r"no such host|dial tcp|connection (?:refused|reset)|network is unreachable|tls handshake",
+    ),
+    (
+        "Se alcanzó una cuota o un límite.",
+        r"quota|limit exceeded|resource_exhausted|too many requests|rate limit",
+    ),
+    (
+        "No se pudo autenticar la identidad.",
+        r"unauthenticated|unauthorized|authentication failed|cannot authenticate"
+        r"|cannot configure default credentials|invalid_client|federation policy|oauth2",
+    ),
+    (
+        "Falta un permiso.",
+        r"permission[ _]denied|forbidden|access denied|not authorized"
+        r"|insufficient (?:permissions|privileges)"
+        r"|does not have\b.{0,80}\b(?:permission|privilege|access|use|select|manage)",
+    ),
+    ("Otro despliegue mantiene el bloqueo.", r"deploy(?:ment)? lock"),
+    (
+        "La configuración del bundle no es válida.",
+        r"yaml:|unknown field|required field|failed to load|invalid (?:env|configuration)",
+    ),
+    ("No existe un recurso necesario.", r"does(?: not|n't) exist|not[ _]found|no such"),
+    (DATABRICKS_TIMEOUT, r"\btimed out\b|\bdeadline exceeded\b"),
+)
+DATABRICKS_CAUSES = tuple(
+    f"{message} {cause}"
+    for message in DATABRICKS_ERROR_MESSAGES.values()
+    for cause in (
+        DATABRICKS_UNCLASSIFIED,
+        DATABRICKS_CLI_MISSING,
+        DATABRICKS_UNREADABLE,
+        *(phrase for phrase, _ in DATABRICKS_ERROR_CLASSES),
+    )
+)
+# Finales de una corrida lanzada con `jobs run-now` (contratos 0.2) que no son un éxito.
+JOB_RUN_FAILED = "La corrida del Job terminó con error."
+JOB_RUN_STOPPED = "La corrida del Job superó su plazo o Databricks la canceló."
+JOB_RUN_CANCELED = "Una persona canceló la corrida del Job."
+JOB_RUN_UNFINISHED = "La corrida del Job no terminó en el plazo de espera."
+JOB_RUN_CAUSES = (JOB_RUN_FAILED, JOB_RUN_STOPPED, JOB_RUN_CANCELED, JOB_RUN_UNFINISHED)
+DATABRICKS_READER_ERROR = "No se pudo consultar con el lector independiente."
+DATABRICKS_LOADER_ERROR = "No se pudo cargar el expediente de prueba."
 DATABRICKS_DETAIL_LABEL = "Detalle de Databricks (enmascarado): "
 DATABRICKS_DETAIL_LIMIT = 800
-DEPLOYMENT_STAGES = {"dev", "certi_deploy", "prod_deploy", "rollback"}
 ANSI_ESCAPE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 ASSIGNMENT_VALUE = (
     r"""["']?\s*[:=]\s*"""
@@ -37,13 +128,280 @@ QUOTED_VALUE = r""""(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'"""
 DATABRICKS_ID_ASSIGNMENT = r"\b[\w-]*(?:client[_-]?id|warehouse[_-]?id)" + ASSIGNMENT_VALUE
 LOCAL_PATH = r"""(^|[\s"'=(:\[\x60])(?:/(?!/)|~/)[^\s]+"""
 
+FAILED_STATES = {"failed", "rejected"}
+CONTROLLED_ERRORS = (OSError, ValueError, KeyError, TypeError)
+# Operaciones que pueden figurar en `failed_operation`. La lista crece con cada puerta nueva.
+FAILED_OPERATIONS = {
+    "agent_run",
+    "ci_config_check",
+    "contract_check",
+    "contract_verification",
+    "data_verification",
+    "databricks_bundle_deploy",
+    "databricks_job_run",
+    "dataset_load",
+    "discriminant_red",
+    "environment_setup",
+    "evidence_emission",
+    "frozen_tests_check",
+    "lane_check",
+    "openspec_run",
+    "product_packaging",
+    "quality_gates",
+    "requirement_check",
+    "role_preparation",
+    "role_verification",
+    "snapshot_check",
+    "threat_detection",
+}
+GENERIC_CODE = "deterministic_check_failed"
+# Lista cerrada de códigos y causas públicas. La primera causa es la general del código y
+# sustituye a cualquier texto que no esté aquí: un fragmento nunca publica texto libre.
+FAILURE_CAUSES = {
+    GENERIC_CODE: (
+        "Falló una comprobación determinista.",
+        "Falló un comando determinista.",
+    ),
+    "agent_failed": ("El agente no terminó su trabajo; revisar el run.",),
+    "ci_config_changed": ("La PR modifica la configuración protegida del CI.",),
+    "commit_mismatch": (
+        "El commit no coincide con el aprobado.",
+        "El checkout no coincide con el despacho.",
+        "El commit esperado no es un SHA completo.",
+        "El commit no es el merge de una PR de la unidad en la rama por defecto.",
+        "El producto no deriva del SHA esperado.",
+        "HEAD o el árbol de trabajo difieren del commit aprobado.",
+        "Los contratos aprobados no forman parte del commit esperado.",
+    ),
+    "data_mismatch": ("Los datos no coinciden con el resultado esperado.",),
+    "data_precondition_failed": (
+        "No se cumplen las condiciones para verificar los datos.",
+        "El expediente de prueba está incompleto o no se puede leer.",
+        "Falta el expediente de prueba de la ejecución.",
+        "Falta el historial Delta de una tabla.",
+        "La consulta SQL no terminó o quedó truncada.",
+        "La consulta no devolvió un conteo válido.",
+        "La evidencia no incluye todas las cargas del expediente de prueba.",
+        "La segunda carga exige la primera ya terminada.",
+        "No se puede leer la entrada declarada.",
+        DATABRICKS_READER_ERROR,
+        DATABRICKS_LOADER_ERROR,
+    ),
+    "databricks_unavailable": (
+        "Databricks no respondió o devolvió un error transitorio.",
+        *(
+            f"{message} {phrase}"
+            for message in (
+                *DATABRICKS_ERROR_MESSAGES.values(),
+                DATABRICKS_READER_ERROR,
+                DATABRICKS_LOADER_ERROR,
+            )
+            for phrase in DATABRICKS_TRANSIENT
+        ),
+    ),
+    "dataset_conflict": ("El expediente de prueba ya existe con otros datos.",),
+    "deployment_failed": (
+        "Falló el despliegue en Databricks.",
+        *DATABRICKS_CAUSES,
+        *JOB_RUN_CAUSES,
+    ),
+    "detection_failed": ("La detección de amenazas no terminó; causa por confirmar.",),
+    "environment_setup_failed": ("La preparación del entorno no terminó; revisar el run.",),
+    "false_green": (
+        "Las pruebas nuevas no fallan sin la implementación.",
+        "Las pruebas de regresión deben permanecer en verde.",
+    ),
+    "fingerprint_mismatch": (
+        "Una huella no coincide con la ratificada.",
+        "La entrada ratificada fue alterada.",
+        "La huella ratificada no coincide.",
+        "Los contratos difieren de los aprobados en la PR 1.",
+        "Se alteró una entrada del agente.",
+    ),
+    "fixable_defect": (
+        "Falló una puerta de calidad.",
+        "Hay pruebas fallidas u omitidas.",
+        "Ruff encontró defectos de estilo o de formato.",
+    ),
+    "git_command_failed": ("Falló un comando de Git o de GitHub.",),
+    "incomplete_requirement": ("Existen preguntas abiertas.",),
+    "incomplete_scenario_coverage": (
+        "El mapa no cubre exactamente los escenarios.",
+        "Dos entradas del mapa comparten la misma prueba.",
+        "El mapa no cubre los escenarios aprobados.",
+        "Un cambio requiere pruebas nuevas y de regresión.",
+        "Un nodeid no existe en la colección de pytest.",
+    ),
+    "independent_reader_required": (
+        "La lectura exige una identidad independiente.",
+        "Carga, despliegue y lectura deben usar identidades distintas.",
+        "Despliegue y lectura deben usar identidades distintas.",
+        "La identidad efectiva no es la del lector.",
+    ),
+    "invalid_input": (
+        "No se pudo procesar la entrada.",
+        "El despacho no lo hizo la identidad autorizada.",
+        "El expediente no corresponde a la versión del contrato.",
+        "El identificador de una identidad no es válido.",
+        "El lote solicitado no existe en el contrato.",
+        "El nombre del expediente no es válido.",
+        "El workflow no sale de la rama por defecto.",
+        "Falta el despliegue anterior del mismo run.",
+        "Falta la identidad del despacho.",
+        "Identificador de despacho inválido.",
+        "Identificador de run inválido.",
+        "La identidad efectiva no es la del cargador.",
+        "La inyección de fallos está incompleta o no es válida.",
+        "La inyección de fallos no está habilitada en este repositorio.",
+        "La rama o el SHA del esqueleto no coincide.",
+        "Operación desconocida.",
+    ),
+    "invalid_schema": (
+        "Un documento incumple su contrato.",
+        "Cada tarea debe tener ID y descripción.",
+        "Columnas repetidas o clave primaria desconocida.",
+        "Dominio o unidad inválidos.",
+        "Dos escenarios comparten valores en una columna de clave.",
+        "El JSON contiene un número no finito.",
+        "El contrato no corresponde a la unidad solicitada.",
+        "El contrato no corresponde a la unidad.",
+        "El documento contiene un secreto o una ruta local.",
+        "El documento contiene una clave sensible.",
+        "El documento incumple el esquema publicado.",
+        "El envolvente ratificado no tiene los cuatro campos.",
+        "El esqueleto multi-tabla está diferido.",
+        "El estado y el código de error no son coherentes.",
+        "El expediente solo admite contratos 0.2.",
+        "El generador de varias tareas está diferido.",
+        "El include del bundle debe ser una lista.",
+        "El lector debe identificarse mediante un alias lógico.",
+        "El producto de datos está diferido a INC-2.",
+        "Falta el contrato de la unidad o no se puede leer.",
+        "Falta el título del requerimiento.",
+        "Hay claves repetidas en el documento.",
+        "Identificador SQL inválido.",
+        "Identificadores repetidos o referencias inválidas en orígenes o tareas.",
+        "La cabecera de tareas no es inequívoca.",
+        "La escala de un DECIMAL supera su precisión.",
+        "La operación no admite contratos 0.2 en este ambiente.",
+        "La prueba requiere una única salida granular.",
+        "Las secciones de tareas son inválidas o repetidas.",
+        "Los artefactos no corresponden a la unidad y cambio.",
+        "Los contratos TOML de la unidad no comparten la misma versión.",
+        "Los escenarios no cubren exactamente los orígenes y salidas del contrato.",
+        "Los identificadores de escenario están repetidos.",
+        "No se encuentra un expediente de tareas único.",
+        "Nombre de cambio inválido.",
+        "Salida granular inválida.",
+        "Se requiere un cambio inequívoco.",
+        "Un archivo CSV de aceptación tiene cabecera, columnas o sintaxis inválidas.",
+        "Un escenario contiene columnas desconocidas, nulos obligatorios o valores inválidos.",
+        "Una tabla no tiene nombre lógico de dos niveles.",
+    ),
+    "lane_violation": (
+        "Hay cambios fuera del carril autorizado.",
+        "Cambio de PR inválido.",
+        "El diff contiene archivos fuera del carril.",
+        "El requerimiento debe estar fuera del árbol ETL.",
+        "El árbol contiene un archivo no regular.",
+        "El índice contiene bits que ocultan cambios.",
+        "La instantánea contiene rutas prohibidas.",
+        "La ruta sale del árbol autorizado.",
+        "Las pruebas modificaron el árbol que se validó.",
+        "Miembro de archivo ilegible.",
+        "No se permiten enlaces simbólicos.",
+        "No se puede resolver la base común de la PR.",
+        "No se pudo comparar el árbol preparado.",
+        "No se pudo inspeccionar archivos sin seguimiento.",
+        "No se pudo resolver un árbol preparado.",
+        "Nombre de cambio inválido.",
+        "Papel desconocido.",
+        "Rama de PR inválida.",
+        "Ruta relativa no autorizada.",
+    ),
+    "oidc_required": ("Se requiere la identidad OIDC del Environment.",),
+    "openspec_failed": (
+        "Falló una operación de OpenSpec.",
+        "Existe una colisión entre expedientes del cambio.",
+        "No existe el expediente solicitado.",
+        "No existe una propuesta activa para este cambio.",
+        "OpenSpec no dejó un expediente archivado único.",
+        "OpenSpec no pudo aplicar y archivar el cambio.",
+        "OpenSpec no pudo verificar el expediente archivado.",
+    ),
+    "openspec_version_mismatch": ("Se requiere OpenSpec 2.4.1 instalado y fijado.",),
+    "output_contract_violation": (
+        "Las salidas no cumplen el contrato aprobado.",
+        "Cada salida debe ser escrita por una única tarea.",
+        "El bloque de nombres generado fue alterado.",
+        "El código escribió fuera de las tablas declaradas.",
+        "El modelo ETL no coincide con el ratificado.",
+        "El objetivo o comparador del escenario difiere.",
+        "El recurso del bundle no coincide con el contrato.",
+        "Hay salidas repetidas.",
+        "La clave primaria no puede admitir valores nulos.",
+        "La tabla no pertenece a la capa declarada.",
+        "La versión o definición del contrato difiere del requerimiento ratificado.",
+        "Las salidas difieren de las ratificadas.",
+        "Un origen no puede coincidir con una salida de la misma unidad.",
+        "Una modificación debe conservar los escenarios entregados.",
+        "Una modificación no puede alterar tareas, recursos ni bloques generados.",
+    ),
+    "prepare_failed": ("Falló la preparación del papel; revisar el run.",),
+    "proposal_validation_failed": ("La validación estricta de OpenSpec falló.",),
+    "publication_blocked": ("Las puertas no autorizaron publicar.",),
+    "scaffold_failed": (
+        "No se pudo preparar el esqueleto.",
+        "El árbol preparado debe estar limpio.",
+        "No se pudo registrar el esqueleto en Git.",
+    ),
+    "tampered_tests": (
+        "Las pruebas congeladas no coinciden.",
+        "El carril contiene un archivo no regular.",
+        "El manifiesto del paquete no coincide.",
+        "El paquete contiene un miembro no autorizado.",
+        "Falta el mapa de escenarios congelado.",
+        "Falta un archivo congelado.",
+        "La evidencia anterior no corresponde al despacho.",
+        "La huella de transporte no coincide.",
+        "Los archivos congelados fueron alterados.",
+        "No hay archivos para congelar.",
+        "No se encuentra el parche privado esperado.",
+        "Un destino no es un archivo regular.",
+    ),
+    "test_environment_error": (
+        "Las pruebas fallaron por el entorno o por un error ajeno a la implementación.",
+        "El informe JUnit contiene contenido prohibido.",
+        "El informe JUnit no es XML válido.",
+        "Falló la colección de pytest.",
+    ),
+    "unsupported_comparator": ("El comparador MAP está diferido a INC-2.",),
+    "verification_blocked": (
+        "La verificación del papel no llegó a ejecutarse.",
+        "La verificación del papel se interrumpió por un error inesperado.",
+    ),
+}
+# Una reparación agotada conserva el defecto que no se pudo corregir.
+FAILURE_CAUSES["repair_exhausted"] = (
+    "La única reparación permitida no corrigió el defecto.",
+    *FAILURE_CAUSES["fixable_defect"],
+    *FAILURE_CAUSES["output_contract_violation"],
+)
+PUBLIC_CAUSES = {cause for causes in FAILURE_CAUSES.values() for cause in causes}
+_VERIFICATION_CAUSE = (
+    r"(?:(?:missing_column|type_mismatch|nullability_mismatch|null_values):[a-z][a-z0-9_]{0,62}"
+    r"|extra_column|duplicate_keys|row_differences|table_unavailable|version_changed)"
+)
+VERIFICATION_DIAGNOSIS = re.compile(rf"{_VERIFICATION_CAUSE}(?:;{_VERIFICATION_CAUSE})*")
+
 
 class ToolError(ValueError):
     """Señala un rechazo determinista sin revelar el contenido de entrada."""
 
-    def __init__(self, code, message):
-        """Conserva únicamente un código y un diagnóstico públicos."""
+    def __init__(self, code, message, operation=None):
+        """Conserva únicamente un código, un diagnóstico y una operación públicos."""
         self.code = code
+        self.operation = operation
         super().__init__(message)
 
 
@@ -132,7 +490,7 @@ def sanitize(value):
 
 
 def mask_databricks_detail(text, mask_quoted=False):
-    """Sanea exclusivamente texto del CLI antes de publicarlo o ensamblarlo."""
+    """Oculta secretos del texto de la CLI antes de imprimirlo en el log del run."""
     text = ANSI_ESCAPE.sub("", text)
     text = re.sub(
         r"-----BEGIN [^\n]*PRIVATE KEY-----.*?-----END [^\n]*PRIVATE KEY-----",
@@ -185,32 +543,77 @@ def mask_databricks_detail(text, mask_quoted=False):
     return text or "La CLI no devolvió detalle público."
 
 
-def databricks_diagnosis(action, stderr, stdout):
-    """Selecciona errores de la CLI o las últimas cinco líneas y devuelve texto público."""
+def _databricks_error_lines(stderr, stdout):
+    """Selecciona los errores de la CLI o, si no marca ninguno, las últimas cinco líneas."""
     output = ANSI_ESCAPE.sub("", f"{stderr or ''}\n{stdout or ''}")
     lines = [line.strip() for line in output.splitlines() if line.strip()]
-    selected = [line for line in lines if line.startswith("Error:")] or lines[-5:]
-    detail = mask_databricks_detail("\n".join(selected), mask_quoted=action == "run")
-    return f"{DATABRICKS_ERROR_MESSAGES[action]} {DATABRICKS_DETAIL_LABEL}{detail}"
+    return [line for line in lines if line.startswith("Error:")] or lines[-5:]
 
 
-def _public_deployment_diagnosis(value):
-    # Solo se conserva el diagnóstico específico del productor de despliegues;
-    # volver a enmascararlo evita confiar ciegamente en el fragmento JSON.
-    if (
-        value.get("stage") not in DEPLOYMENT_STAGES
-        or value.get("status") != "failed"
-        or value.get("error_code") != "deployment_failed"
-    ):
+def databricks_log_detail(action, stderr, stdout):
+    """Resume el error de la CLI en una línea para el log del run; no va a la evidencia."""
+    lines = _databricks_error_lines(stderr, stdout)
+    detail = mask_databricks_detail("\n".join(lines), mask_quoted=action == "run")
+    return f"{DATABRICKS_DETAIL_LABEL}{detail}"
+
+
+def databricks_error_class(stderr, stdout):
+    """Devuelve la frase de la primera clase de error reconocida en la salida de la CLI."""
+    return next(
+        (
+            phrase
+            for line in _databricks_error_lines(stderr, stdout)
+            for phrase, pattern in DATABRICKS_ERROR_CLASSES
+            if re.search(pattern, line, re.IGNORECASE)
+        ),
+        DATABRICKS_UNCLASSIFIED,
+    )
+
+
+def _outage_phrase(error):
+    """Lee el código HTTP o el error de transporte de un único error de la CLI."""
+    status = DATABRICKS_HTTP_STATUS.search(error)
+    if status:
+        code = int(status[1] or status[2])
+        if code == 429:
+            return DATABRICKS_THROTTLED
+        return DATABRICKS_SERVER_ERROR if 500 <= code < 600 else None
+    transport = DATABRICKS_TRANSPORT.match(error)
+    if transport is None:
         return None
-    diagnosis = value.get("diagnosis")
-    if isinstance(diagnosis, str):
-        for action, message in DATABRICKS_ERROR_MESSAGES.items():
-            prefix = f"{message} {DATABRICKS_DETAIL_LABEL}"
-            if diagnosis.startswith(prefix):
-                detail = diagnosis.removeprefix(prefix)
-                return prefix + mask_databricks_detail(detail, mask_quoted=action == "run")
-    return None
+    return next(
+        (
+            phrase
+            for phrase, pattern in DATABRICKS_TRANSPORT_CAUSES
+            if re.fullmatch(pattern, transport[1].strip())
+        ),
+        None,
+    )
+
+
+def databricks_outage(stderr):
+    """Devuelve la frase de una indisponibilidad probada por señales estructuradas, o None.
+
+    El texto libre no cuenta: puede citar un tiempo agotado en un nombre o en un mensaje ajeno.
+    Con varios errores, basta uno de otra clase para no darla por probada.
+    """
+    output = ANSI_ESCAPE.sub("", stderr or "").replace("\r\n", "\n")
+    if DATABRICKS_JOB_RESULT.search(output):
+        return None
+    errors = re.split(r"^(?=Error:)", output, flags=re.MULTILINE)[1:]
+    phrases = [_outage_phrase(error) for error in errors]
+    return phrases[0] if phrases and all(phrases) else None
+
+
+def databricks_diagnosis(action, stderr, stdout):
+    """Reduce el error de la CLI a una causa de la lista cerrada, sin copiar su texto."""
+    cause = databricks_outage(stderr) or databricks_error_class(stderr, stdout)
+    return f"{DATABRICKS_ERROR_MESSAGES[action]} {cause}"
+
+
+def databricks_failure_code(stderr):
+    """Separa la indisponibilidad probada, que se reintenta sola, del resto de fallos."""
+    return "databricks_unavailable" if databricks_outage(stderr) else "deployment_failed"
 
 
 def failure_message(case):
@@ -269,9 +672,17 @@ def unit_path(domain, unit):
     return f"pipelines/{domain}/{unit}"
 
 
-def run_command(command, cwd, env=None):
+def run_command(command, cwd, env=None, timeout=None):
     """Ejecuta argumentos explícitos sin shell y captura la salida privada."""
-    return subprocess.run(command, cwd=cwd, env=env, capture_output=True, text=True, check=False)
+    return subprocess.run(
+        command,
+        cwd=cwd,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=timeout,
+    )
 
 
 def write_json(path, value):
@@ -280,31 +691,75 @@ def write_json(path, value):
     Path(path).write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def cli_entry(main):
-    """Convierte fallos controlados en código 1 y mensajes públicos en español."""
-    try:
-        return main() or 0
-    except ToolError as error:
-        print(json.dumps({"error_code": error.code, "diagnosis": str(error)}, ensure_ascii=False))
-    except (OSError, ValueError, KeyError, TypeError):
-        print('{"error_code":"invalid_input","diagnosis":"No se pudo procesar la entrada."}')
+def public_cause(code, diagnosis=None):
+    """Conserva la causa si es del catálogo de su código; si no, devuelve la general."""
+    causes = FAILURE_CAUSES.get(code, FAILURE_CAUSES[GENERIC_CODE])
+    return diagnosis if diagnosis in causes else causes[0]
+
+
+def failure_fragment(error, operation):
+    """Estructura un fallo controlado como fragmento: código, causa pública y operación."""
+    known = isinstance(error, ToolError)
+    return {
+        "status": "failed",
+        "error_code": error.code if known else "invalid_input",
+        "diagnosis": str(error) if known else public_cause("invalid_input"),
+        "failed_operation": (error.operation if known else None) or operation,
+    }
+
+
+def report_failure(error, operation=None, output=None):
+    """Imprime el fallo y, si hay destino, deja el fragmento que recogerá la evidencia."""
+    fragment = failure_fragment(error, operation)
+    public = {key: item for key, item in fragment.items() if key != "status" and item}
+    print(json.dumps(public, ensure_ascii=False))
+    if output:
+        try:
+            write_json(output, fragment)
+        except OSError:
+            print("No se pudo escribir el fragmento del fallo.")
     return 1
 
 
+def cli_entry(main, operation=None):
+    """Convierte fallos controlados en código 1 y mensajes públicos en español.
+
+    Solo los scripts cuyo `--output` es un fragmento de evidencia declaran su operación:
+    al fallar, el fragmento conserva el código y la causa en lugar de no existir.
+    """
+    try:
+        return main() or 0
+    except CONTROLLED_ERRORS as error:
+        output = None
+        if operation:
+            parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+            parser.add_argument("--output")
+            output = parser.parse_known_args()[0].output
+        return report_failure(error, operation, output)
+
+
+def _public_diagnosis(value):
+    diagnosis = value["diagnosis"]
+    if "comparator" in value:
+        # Verificación de datos: solo el formato cerrado, con columnas del contrato.
+        valid = isinstance(diagnosis, str) and VERIFICATION_DIAGNOSIS.fullmatch(diagnosis)
+        return diagnosis if valid else None
+    if value.get("error_code") is not None:
+        return public_cause(value["error_code"], diagnosis)
+    if value.get("status") in FAILED_STATES or value.get("result") in {"red", "error"}:
+        return diagnosis if diagnosis in PUBLIC_CAUSES else public_cause(GENERIC_CODE)
+    return "Comprobaciones deterministas finalizadas."
+
+
 def public_text(value):
-    """Construye textos públicos sin copiar aserciones, filas ni mensajes libres."""
+    """Construye textos públicos: conserva causas del catálogo y nunca copia texto libre."""
     if isinstance(value, list):
         return [public_text(item) for item in value]
     if not isinstance(value, dict):
         return value
     result = {key: public_text(item) for key, item in value.items()}
     if "diagnosis" in result:
-        result["diagnosis"] = (
-            "Falló una comprobación determinista."
-            if result.get("status") in {"failed", "rejected"}
-            or result.get("result") in {"red", "error"}
-            else "Comprobaciones deterministas finalizadas."
-        )
+        result["diagnosis"] = _public_diagnosis(result)
     if "message" in result:
         match = re.match(
             r"^(AssertionError|NotImplementedError|ModuleNotFoundError|RuntimeError|ValueError|TypeError|ImportError|SyntaxError|Exception)\b",
@@ -327,24 +782,43 @@ def assemble_evidence(value, fragments=(), schemas=None):
             "diagnosis",
             "openspec_change",
             "deployment",
+            "fault_injection",
             "frozen_tests_sha256",
             "patch_artifact",
+            "acceptance_dataset",
         ):
             if key in fragment and not (
                 key in {"status", "error_code", "diagnosis"}
-                and value.get("status") in {"failed", "rejected"}
-                and fragment.get("status") not in {"failed", "rejected"}
+                and value.get("status") in FAILED_STATES
+                and fragment.get("status") not in FAILED_STATES
             ):
                 value[key] = fragment[key]
-    diagnosis = _public_deployment_diagnosis(value)
+        if fragment.get("status") in FAILED_STATES:
+            # La operación acompaña siempre al código que se acaba de tomar.
+            value["failed_operation"] = fragment.get("failed_operation")
+    if value.get("error_code") is not None and value["error_code"] not in FAILURE_CAUSES:
+        value["error_code"] = GENERIC_CODE
+    if value.get("error_code") is None or value.get("failed_operation") not in FAILED_OPERATIONS:
+        value.pop("failed_operation", None)
     value = public_text(value)
-    if diagnosis is not None:
-        value["diagnosis"] = diagnosis
     sanitize(value)
     validate_schema(value, "factory-evidence.schema.json", schemas)
     if (value["status"] == "completed") != (value["error_code"] is None):
         raise ToolError("invalid_schema", "El estado y el código de error no son coherentes.")
     return value
+
+
+def require_complete_dataset(evidence):
+    """Impide dar por terminada una evidencia 0.2 sin todas las cargas del expediente."""
+    dataset = evidence.get("acceptance_dataset")
+    if evidence["status"] == "completed" and (
+        dataset is None or len(dataset["loads"]) != dataset["batch_count"]
+    ):
+        raise ToolError(
+            "data_precondition_failed",
+            "La evidencia no incluye todas las cargas del expediente de prueba.",
+            "dataset_load",
+        )
 
 
 def main():
@@ -359,6 +833,11 @@ def main():
     parser.add_argument("--fragment-dir", type=Path, help="Directorio de fragmentos JSON.")
     parser.add_argument(
         "--fragment", action="append", default=[], help="Fragmento JSON de resultados."
+    )
+    parser.add_argument(
+        "--require-dataset",
+        action="store_true",
+        help="Exige todas las cargas del expediente para terminar (contratos 0.2).",
     )
     parser.add_argument("--output", required=True, help="Archivo JSON final validado.")
     args = parser.parse_args()
@@ -380,15 +859,23 @@ def main():
             "correlation_key": args.correlation_key,
             "stage": args.stage,
             "status": args.status,
-            "error_code": None if args.status == "completed" else "deterministic_check_failed",
+            "error_code": None if args.status == "completed" else GENERIC_CODE,
             "diagnosis": "Comprobaciones deterministas finalizadas.",
             "commit_sha": args.commit_sha,
             "generated_at": utc_now(),
             "test_results": [],
             "data_verifications": [],
         }
-    value = assemble_evidence(value, map(load_document, args.fragment))
-    write_json(args.output, value)
+    try:
+        evidence = assemble_evidence(value, map(load_document, args.fragment))
+        if args.require_dataset:
+            require_complete_dataset(evidence)
+    except CONTROLLED_ERRORS as error:
+        # Un fragmento inservible no debe dejar la etapa sin causa visible.
+        failure = failure_fragment(error, "evidence_emission")
+        write_json(args.output, assemble_evidence(value | failure))
+        raise
+    write_json(args.output, evidence)
     print("Evidencia validada y escrita.")
 
 

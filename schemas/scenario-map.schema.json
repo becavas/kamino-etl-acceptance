@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:factory-v2:schema:scenario-map:0.1.0",
-  "title": "Mapa de trazabilidad de pruebas (scenario-map.toml, mínimo para prueba de concepto)",
+  "title": "Mapa de trazabilidad de pruebas (scenario-map.toml, versiones 0.1 y 0.2)",
   "description": "Esquema JSON Schema 2020-12 aplicado al documento TOML parseado de `pipelines/<domain>/<unit>/scenario-map.toml`.",
   "type": "object",
   "additionalProperties": false,
@@ -13,7 +13,10 @@
   "properties": {
     "schema_version": {
       "type": "string",
-      "const": "0.1"
+      "enum": [
+        "0.1",
+        "0.2"
+      ]
     },
     "unit": {
       "type": "string",
@@ -48,8 +51,44 @@
           },
           "expected_red": {
             "type": "boolean",
-            "const": true,
             "description": "Indica que la prueba debe fallar por aserción conductual antes de implementar."
+          }
+        }
+      }
+    }
+  },
+  "if": {
+    "properties": {
+      "schema_version": {
+        "const": "0.1"
+      }
+    },
+    "required": [
+      "schema_version"
+    ]
+  },
+  "then": {
+    "properties": {
+      "mappings": {
+        "items": {
+          "properties": {
+            "expected_red": {
+              "const": true
+            }
+          }
+        }
+      }
+    }
+  },
+  "else": {
+    "properties": {
+      "mappings": {
+        "items": {
+          "properties": {
+            "output_table": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$"
+            }
           }
         }
       }

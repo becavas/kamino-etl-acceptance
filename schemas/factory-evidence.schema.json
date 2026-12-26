@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:factory-v2:schema:factory-evidence:0.1.0",
+  "$id": "urn:factory-v2:schema:factory-evidence:0.1.1",
   "title": "Artefacto de evidencia determinista por etapa (factory-evidence-<stage>.json)",
   "description": "Esquema JSON Schema 2020-12 del artefacto saneado que los pasos deterministas de cada workflow (en kamino-ai-etl-factory o en el repositorio ETL) suben como artefacto del run y que el trabajador asíncrono de la fábrica descarga con el token de la GitHub App para persistir `test_results` (incluida su columna `failed_cases` en `jsonb` según decisión 50), `data_verifications`, `openspec_changes`, subpasos `openspec_*` y metadatos de despliegue en PostgreSQL (`esquema.sql`). Nunca contiene secretos, credenciales ni filas de datos de negocio.",
   "type": "object",
@@ -71,6 +71,14 @@
       ],
       "maxLength": 2000,
       "description": "Resumen breve y saneado del resultado o fallo (`factory.steps.diagnosis`), sin secretos ni filas de negocio."
+    },
+    "failed_operation": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[a-z][a-z0-9_]{1,62}$",
+      "description": "Operación que falló (p. ej. `quality_gates`, `data_verification`, `databricks_job_run`); ausente o `null` si el paso terminó en verde. La lista cerrada vive en `emit_evidence.py`."
     },
     "commit_sha": {
       "type": "string",
@@ -274,6 +282,22 @@
             "minimum": 0,
             "description": "Número de pruebas o comprobaciones fallidas (`factory.test_results.failed_count`)."
           },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "regression",
+              "new"
+            ],
+            "description": "Alcance de las pruebas en contratos 0.2 (`factory.test_results.scope`): `regression` es conducta ya entregada y `new`, la que se construye. Solo lo emite el rojo discriminante."
+          },
+          "skipped_count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "Número de pruebas omitidas (`factory.test_results.skipped_count`); obligatorio y entero si hay `scope`."
+          },
           "diagnosis": {
             "type": [
               "string",
@@ -340,6 +364,30 @@
               }
             }
           }
+        },
+        "if": {
+          "required": [
+            "scope"
+          ]
+        },
+        "then": {
+          "required": [
+            "skipped_count"
+          ],
+          "properties": {
+            "suite": {
+              "const": "pytest"
+            },
+            "passed_count": {
+              "type": "integer"
+            },
+            "failed_count": {
+              "type": "integer"
+            },
+            "skipped_count": {
+              "type": "integer"
+            }
+          }
         }
       }
     },
@@ -380,9 +428,63 @@
             "type": "string",
             "enum": [
               "except_all",
-              "map_comparator"
+              "map_comparator",
+              "contract"
             ],
             "description": "Método de comparación ejecutado (`factory.data_verifications.comparator`, decisión 27)."
+          },
+          "output_table": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$",
+            "description": "Salida ratificada `<capa>.<tabla>` que se verifica. Solo en contratos 0.2; con ella son obligatorios los demás campos de 0.2."
+          },
+          "databricks_job_run_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "description": "Corrida del Job cuyo resultado se verifica (contratos 0.2)."
+          },
+          "expected_delta_version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "Versión Delta de la respuesta esperada, la que anotó el cargador (contratos 0.2)."
+          },
+          "observed_rows": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "Filas de la salida en la versión comprobada; nulo si no se pudieron contar."
+          },
+          "schema_differences": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "Columnas que faltan, sobran o cambian de tipo o nulidad frente al contrato; cada una cuenta una vez."
+          },
+          "duplicate_keys": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "Valores de clave primaria repetidos; solo con el comparador `contract`."
+          },
+          "null_violations": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "Valores nulos en columnas obligatorias; solo con el comparador `contract`."
           },
           "extra_rows": {
             "type": [
@@ -427,17 +529,158 @@
             "type": "string",
             "format": "date-time",
             "description": "Marca temporal UTC de ejecución de la verificación (`factory.data_verifications.executed_at`)."
+          },
+          "diagnosis": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 2000,
+            "pattern": "^(?:(?:missing_column|type_mismatch|nullability_mismatch|null_values):[a-z][a-z0-9_]{0,62}|extra_column|duplicate_keys|row_differences|table_unavailable|version_changed)(?:;(?:(?:missing_column|type_mismatch|nullability_mismatch|null_values):[a-z][a-z0-9_]{0,62}|extra_column|duplicate_keys|row_differences|table_unavailable|version_changed))*$",
+            "description": "Causas cerradas de una verificación no conforme, separadas por `;`. Solo nombra columnas del contrato ratificado; nunca copia texto libre."
           }
         },
         "allOf": [
           {
             "if": {
               "properties": {
+                "comparator": {
+                  "const": "contract"
+                }
+              },
+              "required": [
+                "comparator"
+              ]
+            },
+            "then": {
+              "required": [
+                "output_table",
+                "databricks_job_run_id",
+                "observed_rows",
+                "schema_differences",
+                "duplicate_keys",
+                "null_violations"
+              ],
+              "properties": {
+                "databricks_job_run_id": {
+                  "type": "integer"
+                },
+                "extra_rows": {
+                  "type": "null"
+                },
+                "missing_rows": {
+                  "type": "null"
+                },
+                "expected_delta_version": {
+                  "type": "null"
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "duplicate_keys": {
+                  "type": "null"
+                },
+                "null_violations": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "comparator": {
+                  "const": "contract"
+                },
                 "result": {
                   "const": "compliant"
                 }
               },
               "required": [
+                "comparator",
+                "result"
+              ]
+            },
+            "then": {
+              "properties": {
+                "schema_differences": {
+                  "const": 0
+                },
+                "duplicate_keys": {
+                  "const": 0
+                },
+                "null_violations": {
+                  "const": 0
+                },
+                "observed_rows": {
+                  "type": "integer"
+                },
+                "delta_version": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "comparator": {
+                  "const": "contract"
+                },
+                "result": {
+                  "const": "discrepancies"
+                }
+              },
+              "required": [
+                "comparator",
+                "result"
+              ]
+            },
+            "then": {
+              "anyOf": [
+                {
+                  "properties": {
+                    "schema_differences": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  }
+                },
+                {
+                  "properties": {
+                    "duplicate_keys": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  }
+                },
+                {
+                  "properties": {
+                    "null_violations": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "comparator": {
+                  "enum": [
+                    "except_all",
+                    "map_comparator"
+                  ]
+                },
+                "result": {
+                  "const": "compliant"
+                }
+              },
+              "required": [
+                "comparator",
                 "result"
               ]
             },
@@ -448,6 +691,9 @@
                 },
                 "missing_rows": {
                   "const": 0
+                },
+                "schema_differences": {
+                  "const": 0
                 }
               }
             }
@@ -455,11 +701,18 @@
           {
             "if": {
               "properties": {
+                "comparator": {
+                  "enum": [
+                    "except_all",
+                    "map_comparator"
+                  ]
+                },
                 "result": {
                   "const": "discrepancies"
                 }
               },
               "required": [
+                "comparator",
                 "result"
               ]
             },
@@ -471,10 +724,7 @@
                       "type": "integer",
                       "minimum": 1
                     }
-                  },
-                  "required": [
-                    "extra_rows"
-                  ]
+                  }
                 },
                 {
                   "properties": {
@@ -482,12 +732,76 @@
                       "type": "integer",
                       "minimum": 1
                     }
-                  },
+                  }
+                },
+                {
                   "required": [
-                    "missing_rows"
-                  ]
+                    "schema_differences"
+                  ],
+                  "properties": {
+                    "schema_differences": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  }
                 }
               ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "comparator": {
+                  "const": "except_all"
+                }
+              },
+              "required": [
+                "comparator",
+                "output_table"
+              ]
+            },
+            "then": {
+              "required": [
+                "databricks_job_run_id",
+                "expected_delta_version",
+                "observed_rows",
+                "schema_differences"
+              ],
+              "properties": {
+                "databricks_job_run_id": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "comparator": {
+                  "const": "except_all"
+                },
+                "result": {
+                  "const": "compliant"
+                }
+              },
+              "required": [
+                "comparator",
+                "result",
+                "output_table"
+              ]
+            },
+            "then": {
+              "properties": {
+                "expected_delta_version": {
+                  "type": "integer"
+                },
+                "observed_rows": {
+                  "type": "integer"
+                },
+                "delta_version": {
+                  "type": "integer"
+                }
+              }
             }
           }
         ]
@@ -550,6 +864,224 @@
             "string",
             "null"
           ]
+        },
+        "task_runs": {
+          "type": "array",
+          "description": "Corridas del Job lanzadas en este intento, una entrada por corrida y tarea (contratos 0.2). Un dato desconocido es nulo; nunca incluye mensajes de Databricks.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "job_run_id",
+              "batch",
+              "task_key",
+              "task_run_id",
+              "status",
+              "started_at",
+              "finished_at",
+              "execution_duration_ms"
+            ],
+            "properties": {
+              "job_run_id": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "batch": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 1
+              },
+              "task_key": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{1,62}$"
+              },
+              "task_run_id": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 1
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "succeeded",
+                  "failed",
+                  "cancelled",
+                  "skipped",
+                  "unknown"
+                ]
+              },
+              "started_at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "finished_at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "execution_duration_ms": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              }
+            }
+          }
+        }
+      }
+    },
+    "fault_injection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "fault_code"
+      ],
+      "description": "Marca un fallo simulado y autorizado en `factory.fault_injections`; solo existe si se aplicó, y solo en el repositorio de aceptación.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+        },
+        "fault_code": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{2,62}$"
+        }
+      }
+    },
+    "acceptance_dataset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "catalog_name",
+        "schema_name",
+        "source_commit_sha",
+        "batch_sha256",
+        "batch_count",
+        "loader_alias",
+        "loads"
+      ],
+      "description": "Expediente de prueba de la ejecución con todas las cargas terminadas; el trabajador lo registra en `factory.acceptance_datasets`.",
+      "properties": {
+        "catalog_name": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        "schema_name": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,62}$"
+        },
+        "source_commit_sha": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "batch_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "batch_count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2
+        },
+        "loader_alias": {
+          "type": "string",
+          "minLength": 1
+        },
+        "loads": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 2,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "batch",
+              "loaded_at",
+              "objects"
+            ],
+            "properties": {
+              "batch": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "loaded_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "objects": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/$defs/loaded_object"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "loaded_object": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "role",
+        "kind",
+        "name",
+        "logical",
+        "rows",
+        "sha256",
+        "delta_version"
+      ],
+      "properties": {
+        "role": {
+          "type": "string",
+          "enum": [
+            "input",
+            "expected"
+          ]
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "table",
+            "file"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^(in__|exp__)[A-Za-z0-9_./]+$"
+        },
+        "logical": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$"
+        },
+        "rows": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "delta_version": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
         }
       }
     }

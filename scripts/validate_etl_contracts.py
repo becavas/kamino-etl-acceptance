@@ -1,20 +1,30 @@
-"""Valida los contratos TOML, tareas Markdown y salidas ratificadas de una ETL."""
+"""Valida los contratos TOML, tareas Markdown, CSV de aceptación y salidas ratificadas."""
 
 import argparse
+import csv
+import graphlib
+import io
+import math
 import re
 import sys
+import tomllib
+from datetime import UTC, date, datetime
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from emit_evidence import (
     ToolError,
     cli_entry,
     load_document,
+    run_command,
     safe_path,
     sanitize,
     unit_path,
     validate_schema,
     write_json,
 )
+from table_names import table_name_error
+from unit_names import render_job_resource, render_names_block
 
 SECTIONS = {
     "Contexto": "context",
@@ -24,6 +34,10 @@ SECTIONS = {
     "Implementación": "implementation",
     "Criterios de verificación": "verification_criteria",
 }
+SCENARIO_VALUE_ERROR = (
+    "Un escenario contiene columnas desconocidas, nulos obligatorios o valores inválidos."
+)
+CSV_SYNTAX_ERROR = "Un archivo CSV de aceptación tiene cabecera, columnas o sintaxis inválidas."
 
 
 def parse_tasks(text):
@@ -57,26 +71,521 @@ def parse_tasks(text):
     return result
 
 
+def _check_decimal_scale(data_type):
+    match = re.fullmatch(r"DECIMAL\((\d+),(\d+)\)", data_type)
+    if match and int(match[2]) > int(match[1]):
+        raise ToolError("invalid_schema", "La escala de un DECIMAL supera su precisión.")
+
+
 def validate_package(package, schemas=None):
-    """Comprueba el esquema y los nombres lógicos de las tablas y columnas."""
+    """Comprueba el esquema, las claves, los tipos y el grafo de tareas."""
     sanitize(package)
     validate_schema(package, "package.schema.json", schemas)
-    for item in package["sources"] + package["outputs"]:
-        if not re.fullmatch(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*", item["table"]):
-            raise ToolError("invalid_schema", "Una tabla no tiene nombre lógico de dos niveles.")
-    names = []
-    for output in package["outputs"]:
-        names.append(output["table"])
-        columns = [column["name"] for column in output["columns"]]
-        if len(columns) != len(set(columns)) or not set(output["primary_key"]) <= set(columns):
+    if package["schema_version"] == "0.1":
+        for item in package["sources"] + package["outputs"]:
+            if not re.fullmatch(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*", item["table"]):
+                raise ToolError(
+                    "invalid_schema", "Una tabla no tiene nombre lógico de dos niveles."
+                )
+        names = []
+        for output in package["outputs"]:
+            names.append(output["table"])
+            columns = [column["name"] for column in output["columns"]]
+            if len(columns) != len(set(columns)) or not set(output["primary_key"]) <= set(columns):
+                raise ToolError(
+                    "invalid_schema", "Columnas repetidas o clave primaria desconocida."
+                )
+            if not output["table"].startswith(output["layer"] + "."):
+                raise ToolError(
+                    "output_contract_violation",
+                    "La tabla no pertenece a la capa declarada.",
+                )
+        if len(names) != len(set(names)):
+            raise ToolError("output_contract_violation", "Hay salidas repetidas.")
+        return
+
+    source_ids = [item["id"] for item in package["sources"]]
+    if len(source_ids) != len(set(source_ids)):
+        raise ToolError(
+            "invalid_schema",
+            "Identificadores repetidos o referencias inválidas en orígenes o tareas.",
+        )
+    source_targets = set()
+    has_volume = any(source["kind"] == "volume" for source in package["sources"])
+    for source in package["sources"]:
+        source_targets.add(source["table"] if source["kind"] == "table" else source["volume"])
+        if source["kind"] == "table" and (error := table_name_error(source["table"])):
+            raise ToolError("invalid_schema", error)
+        columns = [column["name"] for column in source["columns"]]
+        if len(columns) != len(set(columns)) or not set(source["key"]) <= set(columns):
             raise ToolError("invalid_schema", "Columnas repetidas o clave primaria desconocida.")
+        for column in source["columns"]:
+            _check_decimal_scale(column["data_type"])
+
+    output_names = []
+    for output in package["outputs"]:
+        output_names.append(output["table"])
+        if error := table_name_error(output["table"], output=True, staging=has_volume):
+            raise ToolError("invalid_schema", error)
+        by_name = {column["name"]: column for column in output["columns"]}
+        if len(by_name) != len(output["columns"]) or not set(output["primary_key"]) <= set(by_name):
+            raise ToolError("invalid_schema", "Columnas repetidas o clave primaria desconocida.")
+        if any(by_name[key]["nullable"] for key in output["primary_key"]):
+            raise ToolError(
+                "output_contract_violation",
+                "La clave primaria no puede admitir valores nulos.",
+            )
+        for column in output["columns"]:
+            _check_decimal_scale(column["data_type"])
         if not output["table"].startswith(output["layer"] + "."):
             raise ToolError(
                 "output_contract_violation",
                 "La tabla no pertenece a la capa declarada.",
             )
-    if len(names) != len(set(names)):
+    if len(output_names) != len(set(output_names)):
         raise ToolError("output_contract_violation", "Hay salidas repetidas.")
+    if source_targets & set(output_names):
+        raise ToolError(
+            "output_contract_violation",
+            "Un origen no puede coincidir con una salida de la misma unidad.",
+        )
+
+    tasks = package["tasks"]
+    task_keys = [task["task_key"] for task in tasks]
+    entrypoints = [task["entrypoint"] for task in tasks]
+    if len(task_keys) != len(set(task_keys)) or len(entrypoints) != len(set(entrypoints)):
+        raise ToolError(
+            "invalid_schema",
+            "Identificadores repetidos o referencias inválidas en orígenes o tareas.",
+        )
+    known_tasks = set(task_keys)
+    graph = {}
+    for task in tasks:
+        if not set(task["depends_on"]) <= known_tasks:
+            raise ToolError(
+                "invalid_schema",
+                "Identificadores repetidos o referencias inválidas en orígenes o tareas.",
+            )
+        graph[task["task_key"]] = set(task["depends_on"])
+    try:
+        tuple(graphlib.TopologicalSorter(graph).static_order())
+    except graphlib.CycleError as error:
+        raise ToolError(
+            "invalid_schema",
+            "Identificadores repetidos o referencias inválidas en orígenes o tareas.",
+        ) from error
+    written = [table for task in tasks for table in task["outputs"]]
+    if len(written) != len(output_names) or set(written) != set(output_names):
+        raise ToolError(
+            "output_contract_violation",
+            "Cada salida debe ser escrita por una única tarea.",
+        )
+
+
+def _reject_floats(value):
+    if type(value) is float:
+        raise ToolError("invalid_schema", SCENARIO_VALUE_ERROR)
+    if isinstance(value, dict):
+        for item in value.values():
+            _reject_floats(item)
+    elif isinstance(value, list):
+        for item in value:
+            _reject_floats(item)
+
+
+def _coerce_scalar(value, data_type):
+    if data_type == "STRING":
+        if type(value) is not str:
+            raise ToolError("invalid_schema", SCENARIO_VALUE_ERROR)
+        return value
+    if data_type == "BOOLEAN":
+        if type(value) is not bool:
+            raise ToolError("invalid_schema", SCENARIO_VALUE_ERROR)
+        return value
+    int_ranges = {
+        "SMALLINT": (-32768, 32767),
+        "INT": (-2147483648, 2147483647),
+        "BIGINT": (-9223372036854775808, 9223372036854775807),
+    }
+    if data_type in int_ranges:
+        low, high = int_ranges[data_type]
+        if type(value) is not int or not (low <= value <= high):
+            raise ToolError("invalid_schema", SCENARIO_VALUE_ERROR)
+        return value
+    if data_type == "DOUBLE":
+        if type(value) is not str or not value or value != value.strip():
+            raise ToolError("invalid_schema", SCENARIO_VALUE_ERROR)
+        try:
+            parsed = float(value)
+        except ValueError as error:
+            raise ToolError("invalid_schema", SCENARIO_VALUE_ERROR) from error
+        if not math.isfinite(parsed):
+            raise ToolError("invalid_schema", SCENARIO_VALUE_ERROR)
+        return parsed
+    if data_type == "DATE":
+        if type(value) is not str or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+            raise ToolError("invalid_schema", SCENARIO_VALUE_ERROR)
+        try:
+            return date.fromisoformat(value)
+        except ValueError as error:
+            raise ToolError("invalid_schema", SCENARIO_VALUE_ERROR) from error
+    if data_type == "TIMESTAMP":
+        if type(value) is not str or not re.fullmatch(
+            r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})", value
+        ):
+            raise ToolError("invalid_schema", SCENARIO_VALUE_ERROR)
+        try:
+            return datetime.fromisoformat(value).astimezone(UTC)
+        except ValueError as error:
+            raise ToolError("invalid_schema", SCENARIO_VALUE_ERROR) from error
+    match = re.fullmatch(r"DECIMAL\((\d+),(\d+)\)", data_type)
+    if match:
+        precision, scale = int(match[1]), int(match[2])
+        if type(value) is not str or not re.fullmatch(r"[+-]?\d+(?:\.\d+)?", value):
+            raise ToolError("invalid_schema", SCENARIO_VALUE_ERROR)
+        int_part, _, frac_part = value.lstrip("+-").partition(".")
+        if len(frac_part) > scale or len(int_part.lstrip("0")) > precision - scale:
+            raise ToolError("invalid_schema", SCENARIO_VALUE_ERROR)
+        try:
+            return Decimal(value)
+        except InvalidOperation as error:
+            raise ToolError("invalid_schema", SCENARIO_VALUE_ERROR) from error
+    raise ToolError("invalid_schema", SCENARIO_VALUE_ERROR)
+
+
+def validate_scenarios(package, scenarios, schemas=None):
+    """Valida `data-scenarios.toml` y su correspondencia con `package.toml`."""
+    sanitize(scenarios)
+    if package["schema_version"] == "0.2":
+        _reject_floats(scenarios)
+    validate_schema(scenarios, "data-scenarios.schema.json", schemas)
+    if scenarios["schema_version"] != package["schema_version"]:
+        raise ToolError(
+            "invalid_schema",
+            "Los contratos TOML de la unidad no comparten la misma versión.",
+        )
+    identifiers = [item["id"] for item in scenarios["scenarios"]]
+    if len(set(identifiers)) != len(identifiers):
+        raise ToolError("invalid_schema", "Los identificadores de escenario están repetidos.")
+    if package["schema_version"] == "0.1":
+        output = next(
+            (item for item in package["outputs"] if item["table"] == scenarios["target_table"]),
+            None,
+        )
+        if output is None or output["comparator"] != scenarios["comparator"]:
+            raise ToolError(
+                "output_contract_violation",
+                "El objetivo o comparador del escenario difiere.",
+            )
+        return
+
+    has_volume = any(item["kind"] == "volume" for item in package["sources"])
+    batches = [item.get("acceptance_batch", 1) for item in scenarios["scenarios"]]
+    if 1 not in batches or (2 in batches and not has_volume):
+        raise ToolError("invalid_schema", SCENARIO_VALUE_ERROR)
+
+    sources_by_id = {item["id"]: item for item in package["sources"]}
+    outputs_by_table = {item["table"]: item for item in package["outputs"]}
+    seen_pks = {table: set() for table in outputs_by_table}
+    key_columns = {column for source in package["sources"] for column in source["key"]}
+    seen_keys = {column: set() for column in key_columns}
+
+    for scenario in scenarios["scenarios"]:
+        if set(scenario["inputs"]) != set(sources_by_id) or set(scenario["expected"]) != set(
+            outputs_by_table
+        ):
+            raise ToolError(
+                "invalid_schema",
+                "Los escenarios no cubren exactamente los orígenes y salidas del contrato.",
+            )
+        for source_id, source in sources_by_id.items():
+            col_map = {column["name"]: column for column in source["columns"]}
+            for row in scenario["inputs"][source_id]:
+                if not set(row) <= set(col_map):
+                    raise ToolError("invalid_schema", SCENARIO_VALUE_ERROR)
+                if source["kind"] == "volume":
+                    null_value = source["csv_options"]["null_value"]
+                    for value in row.values():
+                        if (
+                            type(value) is not str
+                            or value == ""
+                            or value == null_value
+                            or "\n" in value
+                            or "\r" in value
+                        ):
+                            raise ToolError("invalid_schema", SCENARIO_VALUE_ERROR)
+                else:
+                    for col_name, value in row.items():
+                        _coerce_scalar(value, col_map[col_name]["data_type"])
+
+        for table, output in outputs_by_table.items():
+            col_map = {column["name"]: column for column in output["columns"]}
+            required = {column["name"] for column in output["columns"] if not column["nullable"]}
+            for row in scenario["expected"][table]:
+                if not set(row) <= set(col_map) or not required <= set(row):
+                    raise ToolError("invalid_schema", SCENARIO_VALUE_ERROR)
+                coerced = {
+                    col_name: _coerce_scalar(value, col_map[col_name]["data_type"])
+                    for col_name, value in row.items()
+                }
+                pk = tuple(coerced[key] for key in output["primary_key"])
+                if pk in seen_pks[table]:
+                    raise ToolError("invalid_schema", SCENARIO_VALUE_ERROR)
+                seen_pks[table].add(pk)
+
+        for column in key_columns:
+            current = {
+                str(row[column]).strip().upper()
+                for rows in (*scenario["inputs"].values(), *scenario["expected"].values())
+                for row in rows
+                if column in row and row[column] is not None
+            }
+            if current & seen_keys[column]:
+                raise ToolError(
+                    "invalid_schema",
+                    "Dos escenarios comparten valores en una columna de clave.",
+                )
+            seen_keys[column].update(current)
+
+
+def validate_scenario_map(package, scenarios, mapping, schemas=None):
+    """Comprueba que `scenario-map.toml` cubra los pares (escenario, salida) e iguale versión."""
+    sanitize(mapping)
+    validate_schema(mapping, "scenario-map.schema.json", schemas)
+    if (
+        mapping["schema_version"] != package["schema_version"]
+        or scenarios["schema_version"] != package["schema_version"]
+    ):
+        raise ToolError(
+            "invalid_schema",
+            "Los contratos TOML de la unidad no comparten la misma versión.",
+        )
+    ids = [item["id"] for item in scenarios["scenarios"]]
+    if package["schema_version"] == "0.1":
+        mapped = {item["scenario_id"] for item in mapping["mappings"]}
+        if (
+            set(ids) != mapped
+            or len(ids) != len(set(ids))
+            or mapping["unit"] != package["unit"]
+            or scenarios["unit"] != package["unit"]
+            or any(
+                item["output_table"] != scenarios["target_table"] for item in mapping["mappings"]
+            )
+        ):
+            raise ToolError(
+                "incomplete_scenario_coverage",
+                "El mapa no cubre exactamente los escenarios.",
+            )
+        return
+
+    expected_pairs = {(sid, out["table"]) for sid in ids for out in package["outputs"]}
+    actual_pairs = [(item["scenario_id"], item["output_table"]) for item in mapping["mappings"]]
+    if (
+        mapping["unit"] != package["unit"]
+        or scenarios["unit"] != package["unit"]
+        or len(ids) != len(set(ids))
+        or len(actual_pairs) != len(set(actual_pairs))
+        or set(actual_pairs) != expected_pairs
+    ):
+        raise ToolError(
+            "incomplete_scenario_coverage",
+            "El mapa no cubre exactamente los escenarios.",
+        )
+    nodeids = [item["pytest_nodeid"] for item in mapping["mappings"]]
+    if len(nodeids) != len(set(nodeids)):
+        raise ToolError(
+            "incomplete_scenario_coverage",
+            "Dos entradas del mapa comparten la misma prueba.",
+        )
+
+
+def _validate_against_ratified(package, ratified, schemas=None):
+    actual = [{"table": item["table"], "layer": item["layer"]} for item in package["outputs"]]
+    expected = ratified.get("outputs")
+    if not isinstance(expected, list) or sorted(actual, key=lambda x: x["table"]) != sorted(
+        expected, key=lambda x: x["table"]
+    ):
+        raise ToolError("output_contract_violation", "Las salidas difieren de las ratificadas.")
+    model = ratified.get("etl_model", "granular")
+    if package["etl_model"] != model:
+        raise ToolError(
+            "output_contract_violation",
+            "El modelo ETL no coincide con el ratificado.",
+        )
+    document = ratified.get("document")
+    if not isinstance(document, dict):
+        raise ToolError(
+            "output_contract_violation",
+            "La versión o definición del contrato difiere del requerimiento ratificado.",
+        )
+    validate_schema(document, "requirement-document.schema.json", schemas)
+    has_output_tables = "output_tables" in document
+    if has_output_tables != (package["schema_version"] == "0.2"):
+        raise ToolError(
+            "output_contract_violation",
+            "La versión o definición del contrato difiere del requerimiento ratificado.",
+        )
+    if package["schema_version"] == "0.2":
+        expected_sources = sorted(document["sources"], key=lambda item: item["id"])
+        actual_sources = sorted(package["sources"], key=lambda item: item["id"])
+        expected_outputs = sorted(document["output_tables"], key=lambda item: item["table"])
+        actual_outputs = sorted(
+            [
+                {
+                    "table": item["table"],
+                    "layer": item["layer"],
+                    "business_key": item["primary_key"],
+                    "columns": item["columns"],
+                }
+                for item in package["outputs"]
+            ],
+            key=lambda item: item["table"],
+        )
+        if actual_sources != expected_sources or actual_outputs != expected_outputs:
+            raise ToolError(
+                "output_contract_violation",
+                "La versión o definición del contrato difiere del requerimiento ratificado.",
+            )
+
+
+def validate_change_preservation(root, base_ref, domain, unit, change, schemas=None):
+    """En un `update-…` de 0.2 exige conservar bloques, recurso y escenarios entregados."""
+    if not change.startswith("update-"):
+        return
+    prefix = unit_path(domain, unit)
+    package = load_document(safe_path(root, f"{prefix}/package.toml"))
+    if package.get("schema_version") != "0.2":
+        return
+    scenarios = load_document(safe_path(root, f"{prefix}/data-scenarios.toml"))
+    validate_package(package, schemas)
+    validate_scenarios(package, scenarios, schemas)
+    base_pkg_cmd = run_command(["git", "show", f"{base_ref}:{prefix}/package.toml"], root)
+    base_scn_cmd = run_command(["git", "show", f"{base_ref}:{prefix}/data-scenarios.toml"], root)
+    if base_pkg_cmd.returncode or base_scn_cmd.returncode:
+        raise ToolError(
+            "output_contract_violation",
+            "Una modificación no puede alterar tareas, recursos ni bloques generados.",
+        )
+    try:
+        base_package = tomllib.loads(base_pkg_cmd.stdout)
+        base_scenarios = tomllib.loads(base_scn_cmd.stdout)
+    except tomllib.TOMLDecodeError as error:
+        raise ToolError(
+            "output_contract_violation",
+            "Una modificación no puede alterar tareas, recursos ni bloques generados.",
+        ) from error
+    if base_package.get("schema_version") != "0.2":
+        raise ToolError(
+            "output_contract_violation",
+            "Una modificación no puede alterar tareas, recursos ni bloques generados.",
+        )
+    base_blocks = {
+        task["entrypoint"]: render_names_block(base_package) for task in base_package["tasks"]
+    }
+    new_blocks = {task["entrypoint"]: render_names_block(package) for task in package["tasks"]}
+    if base_blocks != new_blocks or render_job_resource(base_package) != render_job_resource(
+        package
+    ):
+        raise ToolError(
+            "output_contract_violation",
+            "Una modificación no puede alterar tareas, recursos ni bloques generados.",
+        )
+    base_ids = {item["id"] for item in base_scenarios.get("scenarios", [])}
+    new_ids = {item["id"] for item in scenarios["scenarios"]}
+    if not base_ids <= new_ids:
+        raise ToolError(
+            "output_contract_violation",
+            "Una modificación debe conservar los escenarios entregados.",
+        )
+
+
+def validate_csv_text(raw_bytes, source):
+    """Valida cabecera exacta, número de columnas y sintaxis CSV sin convertir tipos."""
+    if not isinstance(raw_bytes, bytes) or b"\x00" in raw_bytes:
+        raise ToolError("invalid_schema", CSV_SYNTAX_ERROR)
+    try:
+        text = raw_bytes.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise ToolError("invalid_schema", CSV_SYNTAX_ERROR) from error
+    physical_lines = text.splitlines()
+    if not physical_lines:
+        raise ToolError("invalid_schema", CSV_SYNTAX_ERROR)
+    delimiter = source["csv_options"]["delimiter"]
+    expected_columns = [column["name"] for column in source["columns"]]
+    try:
+        rows = list(
+            csv.reader(
+                io.StringIO(text, newline=""),
+                delimiter=delimiter,
+                quotechar='"',
+                doublequote=True,
+                strict=True,
+            )
+        )
+    except csv.Error as error:
+        raise ToolError("invalid_schema", CSV_SYNTAX_ERROR) from error
+    if len(rows) != len(physical_lines) or rows[0] != expected_columns:
+        raise ToolError("invalid_schema", CSV_SYNTAX_ERROR)
+    if any(len(row) != len(expected_columns) for row in rows[1:]):
+        raise ToolError("invalid_schema", CSV_SYNTAX_ERROR)
+    return rows
+
+
+def render_acceptance_csv_batches(package, scenarios):
+    """Construye en memoria los lotes CSV de aceptación de una unidad con origen `volume`."""
+    volumes = [item for item in package.get("sources", []) if item.get("kind") == "volume"]
+    if not volumes:
+        return {}
+    source = volumes[0]
+    columns = [column["name"] for column in source["columns"]]
+    delimiter = source["csv_options"]["delimiter"]
+    null_value = source["csv_options"]["null_value"]
+    batches = {}
+    batch_numbers = sorted({item.get("acceptance_batch", 1) for item in scenarios["scenarios"]})
+    for number in batch_numbers:
+        buffer = io.StringIO(newline="")
+        writer = csv.writer(
+            buffer,
+            delimiter=delimiter,
+            quotechar='"',
+            doublequote=True,
+            lineterminator="\n",
+        )
+        writer.writerow(columns)
+        for scenario in scenarios["scenarios"]:
+            if scenario.get("acceptance_batch", 1) != number:
+                continue
+            for row in scenario["inputs"][source["id"]]:
+                writer.writerow([row.get(column, null_value) for column in columns])
+        batches[f"batch_0{number}.csv"] = buffer.getvalue().encode("utf-8")
+    return batches
+
+
+def validate_acceptance_csv(root, domain, unit, schemas=None):
+    """Valida sintácticamente los lotes CSV de aceptación; los CSV de `tests/` son libres."""
+    prefix = unit_path(domain, unit)
+    package = load_document(safe_path(root, f"{prefix}/package.toml"))
+    scenarios = load_document(safe_path(root, f"{prefix}/data-scenarios.toml"))
+    validate_package(package, schemas)
+    validate_scenarios(package, scenarios, schemas)
+    volumes = [item for item in package.get("sources", []) if item.get("kind") == "volume"]
+    if package["schema_version"] == "0.2" and volumes:
+        source = volumes[0]
+        batches = render_acceptance_csv_batches(package, scenarios)
+        for number, raw in enumerate(batches.values(), start=1):
+            parsed = validate_csv_text(raw, source)
+            expected_count = sum(
+                len(item["inputs"][source["id"]])
+                for item in scenarios["scenarios"]
+                if item.get("acceptance_batch", 1) == number
+            )
+            if len(parsed) - 1 != expected_count:
+                raise ToolError("invalid_schema", CSV_SYNTAX_ERROR)
+    return {
+        "status": "completed",
+        "error_code": None,
+        "diagnosis": "Contratos ETL coherentes.",
+    }
 
 
 def validate_contracts(root, domain, unit, change, ratified=None, schemas=None):
@@ -96,23 +605,19 @@ def validate_contracts(root, domain, unit, change, ratified=None, schemas=None):
         tasks_path = safe_path(root, matches[0].relative_to(root).as_posix())
     tasks = parse_tasks(tasks_path.read_text(encoding="utf-8"))
     validate_package(package, schemas)
-    sanitize(scenarios)
     sanitize(ratified)
-    validate_schema(scenarios, "data-scenarios.schema.json", schemas)
-    validate_schema(tasks, "tasks.schema.json", schemas)
-    actual = [{"table": item["table"], "layer": item["layer"]} for item in package["outputs"]]
-    if ratified is not None:
-        expected = ratified.get("outputs")
-        if not isinstance(expected, list) or sorted(actual, key=lambda x: x["table"]) != sorted(
-            expected, key=lambda x: x["table"]
-        ):
-            raise ToolError("output_contract_violation", "Las salidas difieren de las ratificadas.")
-        model = ratified.get("etl_model", "granular")
-        if package["etl_model"] != model:
+    validate_scenarios(package, scenarios, schemas)
+    map_path = safe_path(root, f"{prefix}/scenario-map.toml")
+    if map_path.is_file():
+        mapping = load_document(map_path)
+        if mapping.get("schema_version") != package["schema_version"]:
             raise ToolError(
-                "output_contract_violation",
-                "El modelo ETL no coincide con el ratificado.",
+                "invalid_schema",
+                "Los contratos TOML de la unidad no comparten la misma versión.",
             )
+    validate_schema(tasks, "tasks.schema.json", schemas)
+    if ratified is not None:
+        _validate_against_ratified(package, ratified, schemas)
     if (
         package["domain"],
         package["unit"],
@@ -121,18 +626,6 @@ def validate_contracts(root, domain, unit, change, ratified=None, schemas=None):
         tasks["change"],
     ) != (domain, unit, unit, unit, change):
         raise ToolError("invalid_schema", "Los artefactos no corresponden a la unidad y cambio.")
-    output = next(
-        (item for item in package["outputs"] if item["table"] == scenarios["target_table"]),
-        None,
-    )
-    if output is None or output["comparator"] != scenarios["comparator"]:
-        raise ToolError(
-            "output_contract_violation",
-            "El objetivo o comparador del escenario difiere.",
-        )
-    identifiers = [item["id"] for item in scenarios["scenarios"]]
-    if len(set(identifiers)) != len(identifiers):
-        raise ToolError("invalid_schema", "Los identificadores de escenario están repetidos.")
     return {
         "status": "completed",
         "error_code": None,
@@ -166,4 +659,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(cli_entry(main))
+    sys.exit(cli_entry(main, "contract_check"))
