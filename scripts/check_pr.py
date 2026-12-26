@@ -17,7 +17,7 @@ from emit_evidence import (
 )
 from run_openspec_step import run_openspec
 from run_quality_gates import run_quality
-from unit_names import verify_job_resource, verify_names_blocks
+from unit_names import verify_job_resource, verify_names_blocks, verify_publication_blocks
 from validate_etl_contracts import (
     validate_acceptance_csv,
     validate_change_preservation,
@@ -67,6 +67,8 @@ def check(root, branch, base, name):
         mapping = load_document(directory / "scenario-map.toml")
         validate_scenario_map(package, scenarios, mapping)
         verify_names_blocks(root, domain, unit, package)
+        # Una unidad entregada antes de este bloque lo recibe en su próximo cambio de producto.
+        verify_publication_blocks(root, unit_path(domain, unit), package)
         verify_job_resource(root, domain, unit, package)
     return result
 
