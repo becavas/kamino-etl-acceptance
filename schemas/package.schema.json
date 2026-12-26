@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:factory-v2:schema:etl-package:0.1.0",
-  "title": "Contrato de unidad ETL (package.toml, mínimo para prueba de concepto)",
+  "title": "Contrato de unidad ETL (package.toml, versiones 0.1 y 0.2)",
   "description": "Esquema JSON Schema 2020-12 aplicado al documento TOML parseado de `pipelines/<domain>/<unit>/package.toml`.",
   "type": "object",
   "additionalProperties": false,
@@ -18,7 +18,10 @@
   "properties": {
     "schema_version": {
       "type": "string",
-      "const": "0.1"
+      "enum": [
+        "0.1",
+        "0.2"
+      ]
     },
     "domain": {
       "type": "string",
@@ -41,24 +44,7 @@
     },
     "sources": {
       "type": "array",
-      "minItems": 1,
-      "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "table"
-        ],
-        "properties": {
-          "table": {
-            "type": "string",
-            "minLength": 1
-          },
-          "alias": {
-            "type": "string",
-            "pattern": "^[a-z][a-z0-9_]{0,62}$"
-          }
-        }
-      }
+      "minItems": 1
     },
     "outputs": {
       "type": "array",
@@ -84,6 +70,7 @@
             "enum": [
               "bronze",
               "silver",
+              "gold",
               "quarantine",
               "metrics"
             ]
@@ -106,29 +93,7 @@
           },
           "columns": {
             "type": "array",
-            "minItems": 1,
-            "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "name",
-                "data_type",
-                "nullable"
-              ],
-              "properties": {
-                "name": {
-                  "type": "string",
-                  "pattern": "^[a-z][a-z0-9_]{0,62}$"
-                },
-                "data_type": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "nullable": {
-                  "type": "boolean"
-                }
-              }
-            }
+            "minItems": 1
           }
         }
       }
@@ -153,30 +118,396 @@
       ],
       "properties": {
         "mode": {
-          "type": "string",
-          "enum": [
-            "no_writes",
-            "controlled_reprocess",
-            "idempotent_overwrite"
+          "type": "string"
+        }
+      }
+    },
+    "tasks": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "task_key",
+          "entrypoint",
+          "outputs",
+          "depends_on"
+        ],
+        "properties": {
+          "task_key": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{1,62}$"
+          },
+          "entrypoint": {
+            "type": "string",
+            "pattern": "^src/[a-z][a-z0-9_]{0,62}\\.py$"
+          },
+          "outputs": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/$defs/logical_name"
+            }
+          },
+          "depends_on": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "if": {
+          "properties": {
+            "outputs": {
+              "maxItems": 0
+            }
+          },
+          "required": [
+            "outputs"
           ]
+        },
+        "then": {
+          "properties": {
+            "depends_on": {
+              "minItems": 1
+            }
+          }
         }
       }
     }
   },
-  "if": {
-    "properties": {
-      "etl_model": {
-        "const": "granular"
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "etl_model": {
+            "const": "granular"
+          }
+        },
+        "required": [
+          "etl_model"
+        ]
+      },
+      "then": {
+        "properties": {
+          "outputs": {
+            "maxItems": 1
+          }
+        }
       }
     },
-    "required": [
-      "etl_model"
-    ]
-  },
-  "then": {
-    "properties": {
-      "outputs": {
-        "maxItems": 1
+    {
+      "if": {
+        "properties": {
+          "schema_version": {
+            "const": "0.1"
+          }
+        },
+        "required": [
+          "schema_version"
+        ]
+      },
+      "then": {
+        "properties": {
+          "tasks": false,
+          "rerun": {
+            "properties": {
+              "mode": {
+                "enum": [
+                  "no_writes",
+                  "controlled_reprocess",
+                  "idempotent_overwrite"
+                ]
+              }
+            }
+          },
+          "sources": {
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "table"
+              ],
+              "properties": {
+                "table": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "alias": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_]{0,62}$"
+                }
+              }
+            }
+          },
+          "outputs": {
+            "items": {
+              "properties": {
+                "columns": {
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "name",
+                      "data_type",
+                      "nullable"
+                    ],
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9_]{0,62}$"
+                      },
+                      "data_type": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "nullable": {
+                        "type": "boolean"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "required": [
+          "tasks",
+          "rerun"
+        ],
+        "properties": {
+          "parameters": {
+            "maxProperties": 0
+          },
+          "rerun": {
+            "properties": {
+              "mode": {
+                "enum": [
+                  "idempotent_overwrite",
+                  "incremental_merge"
+                ]
+              }
+            }
+          },
+          "sources": {
+            "items": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/table_source"
+                },
+                {
+                  "$ref": "#/$defs/volume_source"
+                }
+              ]
+            }
+          },
+          "outputs": {
+            "items": {
+              "properties": {
+                "table": {
+                  "$ref": "#/$defs/logical_name"
+                },
+                "comparator": {
+                  "const": "except_all"
+                },
+                "columns": {
+                  "$ref": "#/$defs/columns"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "sources": {
+            "contains": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "volume"
+                }
+              },
+              "required": [
+                "kind"
+              ]
+            }
+          }
+        },
+        "required": [
+          "sources"
+        ]
+      },
+      "then": {
+        "properties": {
+          "sources": {
+            "maxItems": 1
+          },
+          "outputs": {
+            "maxItems": 1
+          },
+          "rerun": {
+            "properties": {
+              "mode": {
+                "const": "incremental_merge"
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "rerun": {
+            "properties": {
+              "mode": {
+                "not": {
+                  "const": "incremental_merge"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "identifier": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,62}$"
+    },
+    "logical_name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$"
+    },
+    "key": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/identifier"
+      }
+    },
+    "column": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "data_type",
+        "nullable"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/identifier"
+        },
+        "data_type": {
+          "type": "string",
+          "pattern": "^(?:STRING|BOOLEAN|SMALLINT|INT|BIGINT|DOUBLE|DATE|TIMESTAMP|DECIMAL\\((?:[1-9]|[12][0-9]|3[0-8]),(?:[0-9]|[12][0-9]|3[0-8])\\))$"
+        },
+        "nullable": {
+          "type": "boolean"
+        }
+      }
+    },
+    "columns": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/column"
+      }
+    },
+    "table_source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "table",
+        "key",
+        "columns"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "kind": {
+          "const": "table"
+        },
+        "table": {
+          "$ref": "#/$defs/logical_name"
+        },
+        "key": {
+          "$ref": "#/$defs/key"
+        },
+        "columns": {
+          "$ref": "#/$defs/columns"
+        }
+      }
+    },
+    "volume_source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "volume",
+        "format",
+        "csv_options",
+        "key",
+        "columns"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "kind": {
+          "const": "volume"
+        },
+        "volume": {
+          "$ref": "#/$defs/logical_name"
+        },
+        "format": {
+          "const": "csv"
+        },
+        "csv_options": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "delimiter",
+            "null_value",
+            "timestamp_format"
+          ],
+          "properties": {
+            "delimiter": {
+              "enum": [
+                ",",
+                ";",
+                "|",
+                "\t"
+              ]
+            },
+            "null_value": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{0,32}$"
+            },
+            "timestamp_format": {
+              "type": "string",
+              "pattern": "^[A-Za-z ':./-]{4,64}$"
+            }
+          }
+        },
+        "key": {
+          "$ref": "#/$defs/key"
+        },
+        "columns": {
+          "$ref": "#/$defs/columns"
+        }
       }
     }
   }
