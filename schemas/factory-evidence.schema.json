@@ -940,6 +940,150 @@
         }
       }
     },
+    "guidelines": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "catalog_version",
+        "catalog_commit",
+        "selected",
+        "checks",
+        "schema_migrations"
+      ],
+      "properties": {
+        "catalog_version": {
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+        },
+        "catalog_commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "selected": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "guideline",
+              "path",
+              "sha256",
+              "reason",
+              "outputs",
+              "check_ids"
+            ],
+            "properties": {
+              "guideline": {
+                "type": "string",
+                "pattern": "^LG-[0-9]{2}@[1-9][0-9]*$"
+              },
+              "path": {
+                "type": "string",
+                "pattern": "^\\.factory-inputs/lineamientos/LG-[0-9]{2}\\.md$"
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1
+              },
+              "outputs": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^(bronze|silver|gold|quarantine|metrics)\\.[a-z][a-z0-9_]*$"
+                },
+                "minItems": 1,
+                "uniqueItems": true
+              },
+              "check_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z_]+@[1-9][0-9]*$"
+                },
+                "uniqueItems": true
+              }
+            }
+          }
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "guideline",
+              "check_id",
+              "result"
+            ],
+            "properties": {
+              "guideline": {
+                "type": "string",
+                "pattern": "^LG-[0-9]{2}@[1-9][0-9]*$"
+              },
+              "check_id": {
+                "type": "string",
+                "pattern": "^[a-z_]+@[1-9][0-9]*$"
+              },
+              "result": {
+                "type": "string",
+                "enum": [
+                  "passed",
+                  "failed",
+                  "not_run"
+                ]
+              },
+              "location": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "file",
+                  "line"
+                ],
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "pattern": "^pipelines/[a-z0-9_-]+/[a-z0-9_-]+/src/.+\\.py$"
+                  },
+                  "line": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        "schema_migrations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "output",
+              "empty_window",
+              "status"
+            ],
+            "properties": {
+              "output": {
+                "type": "string",
+                "pattern": "^(bronze|silver|gold|quarantine|metrics)\\.[a-z][a-z0-9_]*$"
+              },
+              "empty_window": {
+                "const": true
+              },
+              "status": {
+                "const": "planned"
+              }
+            }
+          }
+        }
+      },
+      "description": "Selección verificada y controles del papel. Las migraciones se planifican antes del despliegue."
+    },
     "fault_injection": {
       "type": "object",
       "additionalProperties": false,

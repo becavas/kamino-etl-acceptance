@@ -18,6 +18,9 @@ from emit_evidence import (
 
 START_MARKER = "# >>> factory:names"
 END_MARKER = "# <<< factory:names"
+PUBLICATION_START = "# >>> factory:publication"
+PUBLICATION_END = "# <<< factory:publication"
+INVALID_PUBLICATION = "El bloque de publicación generado fue alterado."
 # El runner de `deploy-dev.yml` y `promote-certi.yml` se corta a los 30 minutos (1800 s). En 0.2,
 # `deploy_databricks_bundle.py` espera cada corrida este plazo y dos minutos más: caben dos seguidas
 # (1440 s) y quedan 6 minutos para preparar, desplegar y verificar.
@@ -118,6 +121,62 @@ _LOAD_FILES_FUNCTION = '''def load_files(spark, arguments, source_id):
     return staging'''
 
 
+# Desactivado: el dueño aplazó el ensayo de `noop` en serverless (2026-12-26). Para activarlo, antes
+# hay que ejecutar `investigacion/ensayo-serverless-publicacion.py`.
+PRECOMPUTE_MIGRATION = False
+
+_PRECOMPUTE_STEP = """    # Calcula todo antes del DDL: si falla, la tabla queda intacta.
+    df.select(*types).write.format("noop").mode("overwrite").save()
+"""
+
+_PUBLISH_FUNCTION = (
+    '''def publish_output(spark, arguments, name, df):
+    """Publica el resultado completo en la salida Delta asignada a esta tarea."""
+    columns = OUTPUT_SCHEMAS[name]
+    types = {column: data_type.lower() for column, data_type, _ in columns}
+    target = output_table(arguments, name)
+    if any(df.schema[column].dataType.simpleString() != kind for column, kind in types.items()):
+        raise ValueError(f"El DataFrame debe tener los tipos del contrato para {name}.")
+    ddl = ", ".join(
+        f"`{column}` {kind}" + ("" if nullable else " NOT NULL")
+        for column, kind, nullable in columns
+    )
+
+    if not spark.catalog.tableExists(target):
+        spark.sql(f"CREATE TABLE {target} ({ddl}) USING DELTA")  # noqa: S608
+        df.select(*types).write.insertInto(target)
+        return
+
+    detail = spark.sql(f"DESCRIBE DETAIL {target}").first()
+    if detail["format"] != "delta":
+        raise ValueError(f"La salida {name} debe ser una tabla Delta.")
+    if detail["partitionColumns"]:
+        raise ValueError(f"La salida {name} tiene particiones: la fábrica no las admite.")
+    current = spark.catalog.listColumns(target)
+    current_schema = {(field.name, field.dataType, field.nullable) for field in current}
+    expected_schema = {(column, types[column], nullable) for column, _, nullable in columns}
+    if current_schema == expected_schema:
+        df.select(*(field.name for field in current)).write.insertInto(target, overwrite=True)
+        return
+
+'''
+    + (_PRECOMPUTE_STEP if PRECOMPUTE_MIGRATION else "")
+    + """    previous = spark.sql(f"DESCRIBE HISTORY {target} LIMIT 1").first()["version"]
+    print(f"LG-01 {name}: versión anterior a la migración: {previous}.", flush=True)
+    spark.sql(f"CREATE OR REPLACE TABLE {target} ({ddl}) USING DELTA")  # noqa: S608
+    print(f"LG-01 {name}: se abrió la ventana vacía de migración.", flush=True)
+    try:
+        df.select(*types).write.insertInto(target)
+    except Exception:
+        latest = spark.sql(f"DESCRIBE HISTORY {target} LIMIT 1").first()["version"]
+        if latest == previous + 1:
+            spark.sql(f"RESTORE TABLE {target} TO VERSION AS OF {previous}")
+            print(f"LG-01 {name}: se restauraron los datos y el esquema anteriores.", flush=True)
+        raise
+    print(f"LG-01 {name}: finalizó la ventana vacía de migración.", flush=True)"""
+)
+
+
 def _format_dict(name, items):
     pairs = [f"{json.dumps(key)}: {json.dumps(value)}" for key, value in items]
     single = f"{name} = {{{', '.join(pairs)}}}"
@@ -200,12 +259,46 @@ def render_names_block(package):
     return body + "\n\n\n" + END_MARKER
 
 
-def render_entrypoint(package):
+def render_publication_block(package, task):
+    """Genera la publicación para las salidas asignadas a una tarea de reescritura."""
+    if package["schema_version"] != "0.2" or package["rerun"]["mode"] != "idempotent_overwrite":
+        return ""
+    outputs = {item["table"]: item["columns"] for item in package["outputs"]}
+    entries = []
+    for name in sorted(task["outputs"]):
+        entries.append(f'    "{name}": (\n')
+        for column in outputs[name]:
+            entries.append(
+                f'        ("{column["name"]}", "{column["data_type"]}", {column["nullable"]}),\n'
+            )
+        entries.append("    ),\n")
+    if not entries:
+        return ""
+    schemas = "OUTPUT_SCHEMAS = {\n" + "".join(entries) + "}"
+    return "\n".join(
+        (
+            PUBLICATION_START,
+            "# Generado desde package.toml. No editar: se compara byte a byte.",
+            schemas,
+            "\n",
+            _PUBLISH_FUNCTION,
+            "\n",
+            PUBLICATION_END,
+        )
+    )
+
+
+def render_entrypoint(package, task=None):
     """Genera el punto de entrada inicial de una tarea 0.1 o 0.2."""
     if package.get("schema_version") == "0.1":
         return ENTRYPOINT_01
     imports = "import argparse\nimport os" if has_volume_source(package) else "import argparse"
+    if task is None:
+        (task,) = package["tasks"]
     block = render_names_block(package)
+    publication = render_publication_block(package, task)
+    if publication:
+        block += "\n\n\n" + publication
     return (
         '"""Entrada de la unidad ETL pendiente de implementación."""\n\n'
         f"{imports}\n\n"
@@ -313,19 +406,84 @@ def render_job_resource(package):
     )
 
 
-def extract_names_block(content):
-    """Extrae el único bloque de nombres o lanza `output_contract_violation`."""
-    starts = [match.start() for match in re.finditer(r"(?m)^# >>> factory:names$", content)]
-    ends = [match.end() for match in re.finditer(r"(?m)^# <<< factory:names$", content)]
+def _extract_block(content, start, end, error):
+    starts = [match.start() for match in re.finditer(rf"(?m)^{start}$", content)]
+    ends = [match.end() for match in re.finditer(rf"(?m)^{end}$", content)]
     if (
         len(starts) != 1
         or len(ends) != 1
-        or content.count(START_MARKER) != 1
-        or content.count(END_MARKER) != 1
+        or content.count(start) != 1
+        or content.count(end) != 1
         or starts[0] >= ends[0]
     ):
-        raise ToolError("output_contract_violation", "El bloque de nombres generado fue alterado.")
+        raise ToolError("output_contract_violation", error)
     return content[starts[0] : ends[0]]
+
+
+def extract_names_block(content):
+    """Extrae el único bloque de nombres o lanza `output_contract_violation`."""
+    return _extract_block(
+        content, START_MARKER, END_MARKER, "El bloque de nombres generado fue alterado."
+    )
+
+
+def extract_publication_block(content):
+    """Extrae el bloque de publicación cuando el punto de entrada lo contiene."""
+    if PUBLICATION_START not in content and PUBLICATION_END not in content:
+        return ""
+    return _extract_block(content, PUBLICATION_START, PUBLICATION_END, INVALID_PUBLICATION)
+
+
+def prepare_publication_blocks(root, domain, unit, package, tolerate_damage=False):
+    """Refresca la publicación desde el contrato aprobado sin tocar la transformación.
+
+    Con `tolerate_damage`, un archivo cuyos marcadores no se pueden leer queda como está y se
+    devuelve su ruta con el bloque esperado, para que Reparación lo restituya.
+    """
+    damaged = {}
+    if package["schema_version"] != "0.2":
+        return damaged
+    prefix = unit_path(domain, unit)
+    for task in package["tasks"]:
+        relative = f"{prefix}/{task['entrypoint']}"
+        path = safe_path(root, relative)
+        content = path.read_text(encoding="utf-8")
+        expected = render_publication_block(package, task)
+        try:
+            actual = extract_publication_block(content)
+            if actual:
+                updated = content.replace(actual, expected, 1)
+            elif expected:
+                names = extract_names_block(content)
+                updated = content.replace(names, f"{names}\n\n\n{expected}", 1)
+            else:
+                continue
+        except ToolError:
+            if not tolerate_damage:
+                raise
+            damaged[relative] = expected
+            continue
+        if updated != content:
+            path.write_text(updated, encoding="utf-8")
+    return damaged
+
+
+def verify_publication_blocks(root, prefix, package):
+    """Comprueba la publicación byte a byte y devuelve los bloques autorizados por archivo."""
+    if package["schema_version"] != "0.2":
+        return {}
+    blocks = {}
+    for task in package["tasks"]:
+        path = safe_path(root, f"{prefix}/{task['entrypoint']}")
+        expected = render_publication_block(package, task)
+        if (
+            not path.is_file()
+            or extract_publication_block(path.read_bytes().decode("utf-8")) != expected
+        ):
+            raise ToolError("output_contract_violation", INVALID_PUBLICATION)
+        if expected:
+            blocks[path] = expected
+    return blocks
 
 
 def verify_names_blocks(root, domain, unit, package=None):
@@ -380,6 +538,7 @@ def main():
     prefix = unit_path(args.domain, args.unit)
     package = load_document(safe_path(root, f"{prefix}/package.toml"))
     verify_names_blocks(root, args.domain, args.unit, package)
+    verify_publication_blocks(root, prefix, package)
     if args.check_resource:
         verify_job_resource(root, args.domain, args.unit, package)
     print("Artefactos generados verificados.")
