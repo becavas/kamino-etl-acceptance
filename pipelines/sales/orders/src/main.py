@@ -1,4 +1,4 @@
-"""Entrada de la unidad ETL pendiente de implementación."""
+"""Ingesta incremental de pedidos CSV de landing.orders_files hacia bronze.orders."""
 
 import argparse
 import os
@@ -96,10 +96,106 @@ def load_files(spark, arguments, source_id):
 # <<< factory:names
 
 
+SOURCE_ID = "orders_csv"
+TARGET = "bronze.orders"
+UNKNOWN_STATUS = "UNKNOWN"
+OUTPUT_COLUMNS = (
+    ("order_id", "STRING"),
+    ("customer_id", "STRING"),
+    ("order_date", "DATE"),
+    ("order_status", "STRING"),
+    ("net_amount_usd", "DECIMAL(12,2)"),
+    ("updated_at", "TIMESTAMP"),
+)
+# Notación decimal simple con dos decimales como máximo; try_cast decide además el rango.
+AMOUNT_PATTERN = r"^[+-]?([0-9]+(\.[0-9]{0,2})?|\.[0-9]{1,2})$"
+# Fecha de calendario completa; try_cast rechaza meses o días imposibles.
+DATE_PATTERN = r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+
+
+def _blank_to_null(column):
+    """Devuelve la columna sin espacios laterales, o NULL si queda vacía."""
+    from pyspark.sql import functions as sf
+
+    trimmed = sf.trim(sf.col(column))
+    return sf.when(trimmed != "", trimmed)
+
+
+def clean_orders(raw):
+    """Normaliza claves y estado, convierte tipos y excluye las filas rechazadas (QR-01 a QR-04)."""
+    from pyspark.sql import functions as sf
+
+    amount_text = _blank_to_null("net_amount_usd")
+    date_text = _blank_to_null("order_date")
+    timestamp_text = _blank_to_null("updated_at")
+    status_text = _blank_to_null("order_status")
+    typed = raw.select(
+        sf.upper(_blank_to_null("order_id")).alias("order_id"),
+        sf.upper(_blank_to_null("customer_id")).alias("customer_id"),
+        sf.when(date_text.rlike(DATE_PATTERN), date_text.try_cast("DATE")).alias("order_date"),
+        sf.when(status_text.isNotNull(), sf.col("order_status"))
+        .otherwise(sf.lit(UNKNOWN_STATUS))
+        .alias("order_status"),
+        sf.when(amount_text.rlike(AMOUNT_PATTERN), amount_text.try_cast("DECIMAL(12,2)")).alias(
+            "net_amount_usd"
+        ),
+        sf.try_to_timestamp(timestamp_text, sf.lit(CSV_TIMESTAMP_FORMAT[SOURCE_ID])).alias(
+            "updated_at"
+        ),
+    )
+    valid = sf.lit(True)
+    for column, _ in OUTPUT_COLUMNS:
+        valid = valid & sf.col(column).isNotNull()
+    return typed.where(valid)
+
+
+def latest_per_order(orders):
+    """Conserva una fila por order_id: updated_at más reciente y, si empatan, importe mayor."""
+    from pyspark.sql import Window
+    from pyspark.sql import functions as sf
+
+    ranking = Window.partitionBy("order_id").orderBy(
+        sf.col("updated_at").desc(),
+        sf.col("net_amount_usd").desc(),
+        # Desempate técnico solo para que la elección sea estable entre ejecuciones.
+        sf.col("customer_id").desc(),
+        sf.col("order_date").desc(),
+        sf.col("order_status").desc(),
+    )
+    return (
+        orders.withColumn("_rank", sf.row_number().over(ranking))
+        .where(sf.col("_rank") == 1)
+        .select(*(sf.col(column).cast(data_type) for column, data_type in OUTPUT_COLUMNS))
+    )
+
+
+def publish(spark, orders, target):
+    """Crea la salida si falta y fusiona por order_id las filas nuevas y actualizadas."""
+    fields = ", ".join(f"`{column}` {data_type} NOT NULL" for column, data_type in OUTPUT_COLUMNS)
+    spark.sql(f"CREATE TABLE IF NOT EXISTS {target} ({fields}) USING DELTA")
+    view = "orders_merge_source"
+    orders.createOrReplaceTempView(view)
+    try:
+        spark.sql(
+            f"MERGE INTO {target} AS target USING {view} AS source "
+            "ON target.order_id = source.order_id "
+            "WHEN MATCHED THEN UPDATE SET * "
+            "WHEN NOT MATCHED THEN INSERT *"
+        )
+    finally:
+        spark.catalog.dropTempView(view)
+
+
 def main():
-    """Ejecuta la tarea declarada en el contrato."""
-    parse_arguments()
-    raise NotImplementedError("La transformación está pendiente de implementación.")
+    """Carga los archivos nuevos y publica bronze.orders con una fila por pedido en UTC."""
+    from pyspark.sql import SparkSession
+
+    arguments = parse_arguments()
+    spark = SparkSession.builder.getOrCreate()
+    spark.conf.set("spark.sql.session.timeZone", "UTC")
+    staging = load_files(spark, arguments, SOURCE_ID)
+    orders = latest_per_order(clean_orders(spark.table(staging)))
+    publish(spark, orders, output_table(arguments, TARGET))
 
 
 if __name__ == "__main__":
