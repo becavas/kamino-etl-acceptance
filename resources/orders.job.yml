@@ -1,0 +1,25 @@
+resources:
+  jobs:
+    etl_sales_orders:
+      name: "[${bundle.target}] etl_sales_orders"
+      max_concurrent_runs: 1
+      queue:
+        enabled: true
+      timeout_seconds: 600
+      parameters:
+        - name: catalog
+          default: "${var.catalog}"
+        - name: dossier_schema
+          default: "none"
+      tasks:
+        - task_key: ingest_orders
+          max_retries: 0
+          disable_auto_optimization: true
+          spark_python_task:
+            python_file: ../pipelines/sales/orders/src/main.py
+            parameters: ["--catalog", "{{job.parameters.catalog}}", "--dossier-schema", "{{job.parameters.dossier_schema}}"]
+          environment_key: default
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "4"
