@@ -1,0 +1,34 @@
+resources:
+  jobs:
+    etl_sales_customer_sales_mart:
+      name: "etl_sales_customer_sales_mart"
+      max_concurrent_runs: 1
+      queue:
+        enabled: true
+      timeout_seconds: 600
+      parameters:
+        - name: catalog
+          default: "${var.catalog}"
+        - name: dossier_schema
+          default: "none"
+      tasks:
+        - task_key: build_dim_customer
+          max_retries: 0
+          disable_auto_optimization: true
+          spark_python_task:
+            python_file: ../pipelines/sales/customer_sales_mart/src/dim_customer.py
+            parameters: ["--catalog", "{{job.parameters.catalog}}", "--dossier-schema", "{{job.parameters.dossier_schema}}"]
+          environment_key: default
+        - task_key: build_fact_sales
+          depends_on:
+            - task_key: build_dim_customer
+          max_retries: 0
+          disable_auto_optimization: true
+          spark_python_task:
+            python_file: ../pipelines/sales/customer_sales_mart/src/fact_sales.py
+            parameters: ["--catalog", "{{job.parameters.catalog}}", "--dossier-schema", "{{job.parameters.dossier_schema}}"]
+          environment_key: default
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "4"

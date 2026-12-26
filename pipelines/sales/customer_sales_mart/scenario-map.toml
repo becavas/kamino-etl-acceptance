@@ -1,0 +1,227 @@
+# Trazabilidad de escenarios aprobados hacia casos pytest (nodeid relativo a la unidad).
+schema_version = "0.2"
+unit = "customer_sales_mart"
+
+[[mappings]]
+scenario_id = "nominal-completed-sales-take-dimension"
+output_table = "gold.dim_customer"
+pytest_nodeid = "tests/test_customer_sales_mart.py::test_dim_customer_scenario[nominal-completed-sales-take-dimension]"
+expected_red = true
+requirement = { capability = "customer-sales-mart", name = "Contrato de orígenes y salidas" }
+
+[[mappings]]
+scenario_id = "nominal-customer-without-sales-in-dimension"
+output_table = "gold.dim_customer"
+pytest_nodeid = "tests/test_customer_sales_mart.py::test_dim_customer_scenario[nominal-customer-without-sales-in-dimension]"
+expected_red = true
+requirement = { capability = "customer-sales-mart", name = "Ventas completadas del hecho" }
+
+[[mappings]]
+scenario_id = "edge-customer-text-normalization"
+output_table = "gold.dim_customer"
+pytest_nodeid = "tests/test_customer_sales_mart.py::test_dim_customer_scenario[edge-customer-text-normalization]"
+expected_red = true
+requirement = { capability = "customer-sales-mart", name = "Limpieza de atributos del cliente" }
+
+[[mappings]]
+scenario_id = "edge-segment-and-active-defaults"
+output_table = "gold.dim_customer"
+pytest_nodeid = "tests/test_customer_sales_mart.py::test_dim_customer_scenario[edge-segment-and-active-defaults]"
+expected_red = true
+requirement = { capability = "customer-sales-mart", name = "Valores por defecto del cliente" }
+
+[[mappings]]
+scenario_id = "edge-empty-orders"
+output_table = "gold.dim_customer"
+pytest_nodeid = "tests/test_customer_sales_mart.py::test_dim_customer_scenario[edge-empty-orders]"
+expected_red = true
+requirement = { capability = "customer-sales-mart", name = "Contrato de orígenes y salidas" }
+
+[[mappings]]
+scenario_id = "edge-empty-sources"
+output_table = "gold.dim_customer"
+pytest_nodeid = "tests/test_customer_sales_mart.py::test_dim_customer_scenario[edge-empty-sources]"
+expected_red = true
+requirement = { capability = "customer-sales-mart", name = "Contrato de orígenes y salidas" }
+
+[[mappings]]
+scenario_id = "duplicates-latest-customer-version-wins"
+output_table = "gold.dim_customer"
+pytest_nodeid = "tests/test_customer_sales_mart.py::test_dim_customer_scenario[duplicates-latest-customer-version-wins]"
+expected_red = true
+requirement = { capability = "customer-sales-mart", name = "Versión vigente del cliente" }
+
+[[mappings]]
+scenario_id = "duplicates-tie-break-lowest-name"
+output_table = "gold.dim_customer"
+pytest_nodeid = "tests/test_customer_sales_mart.py::test_dim_customer_scenario[duplicates-tie-break-lowest-name]"
+expected_red = true
+requirement = { capability = "customer-sales-mart", name = "Versión vigente del cliente" }
+
+[[mappings]]
+scenario_id = "duplicates-identical-customer-rows"
+output_table = "gold.dim_customer"
+pytest_nodeid = "tests/test_customer_sales_mart.py::test_dim_customer_scenario[duplicates-identical-customer-rows]"
+expected_red = true
+requirement = { capability = "customer-sales-mart", name = "Versión vigente del cliente" }
+
+[[mappings]]
+scenario_id = "nulls-required-customer-fields"
+output_table = "gold.dim_customer"
+pytest_nodeid = "tests/test_customer_sales_mart.py::test_dim_customer_scenario[nulls-required-customer-fields]"
+expected_red = true
+requirement = { capability = "customer-sales-mart", name = "Rechazo de clientes inválidos" }
+
+[[mappings]]
+scenario_id = "rejection-invalid-customer-values"
+output_table = "gold.dim_customer"
+pytest_nodeid = "tests/test_customer_sales_mart.py::test_dim_customer_scenario[rejection-invalid-customer-values]"
+expected_red = true
+requirement = { capability = "customer-sales-mart", name = "Rechazo de clientes inválidos" }
+
+[[mappings]]
+scenario_id = "rejection-newest-version-rejected"
+output_table = "gold.dim_customer"
+pytest_nodeid = "tests/test_customer_sales_mart.py::test_dim_customer_scenario[rejection-newest-version-rejected]"
+expected_red = true
+requirement = { capability = "customer-sales-mart", name = "Versión vigente del cliente" }
+
+[[mappings]]
+scenario_id = "rejection-orders-filtered-from-fact"
+output_table = "gold.dim_customer"
+pytest_nodeid = "tests/test_customer_sales_mart.py::test_dim_customer_scenario[rejection-orders-filtered-from-fact]"
+expected_red = true
+requirement = { capability = "customer-sales-mart", name = "Ventas completadas del hecho" }
+
+[[mappings]]
+scenario_id = "temporal-utc-offsets-normalized"
+output_table = "gold.dim_customer"
+pytest_nodeid = "tests/test_customer_sales_mart.py::test_dim_customer_scenario[temporal-utc-offsets-normalized]"
+expected_red = true
+requirement = { capability = "customer-sales-mart", name = "Marcas temporales en UTC" }
+
+[[mappings]]
+scenario_id = "temporal-utc-latest-by-instant"
+output_table = "gold.dim_customer"
+pytest_nodeid = "tests/test_customer_sales_mart.py::test_dim_customer_scenario[temporal-utc-latest-by-instant]"
+expected_red = true
+requirement = { capability = "customer-sales-mart", name = "Marcas temporales en UTC" }
+
+[[mappings]]
+scenario_id = "temporal-utc-tie-across-offsets"
+output_table = "gold.dim_customer"
+pytest_nodeid = "tests/test_customer_sales_mart.py::test_dim_customer_scenario[temporal-utc-tie-across-offsets]"
+expected_red = true
+requirement = { capability = "customer-sales-mart", name = "Marcas temporales en UTC" }
+
+[[mappings]]
+scenario_id = "nominal-completed-sales-take-dimension"
+output_table = "gold.fact_sales"
+pytest_nodeid = "tests/test_customer_sales_mart.py::test_fact_sales_scenario[nominal-completed-sales-take-dimension]"
+expected_red = true
+requirement = { capability = "customer-sales-mart", name = "Contrato de orígenes y salidas" }
+
+[[mappings]]
+scenario_id = "nominal-customer-without-sales-in-dimension"
+output_table = "gold.fact_sales"
+pytest_nodeid = "tests/test_customer_sales_mart.py::test_fact_sales_scenario[nominal-customer-without-sales-in-dimension]"
+expected_red = true
+requirement = { capability = "customer-sales-mart", name = "Ventas completadas del hecho" }
+
+[[mappings]]
+scenario_id = "edge-customer-text-normalization"
+output_table = "gold.fact_sales"
+pytest_nodeid = "tests/test_customer_sales_mart.py::test_fact_sales_scenario[edge-customer-text-normalization]"
+expected_red = true
+requirement = { capability = "customer-sales-mart", name = "Limpieza de atributos del cliente" }
+
+[[mappings]]
+scenario_id = "edge-segment-and-active-defaults"
+output_table = "gold.fact_sales"
+pytest_nodeid = "tests/test_customer_sales_mart.py::test_fact_sales_scenario[edge-segment-and-active-defaults]"
+expected_red = true
+requirement = { capability = "customer-sales-mart", name = "Valores por defecto del cliente" }
+
+[[mappings]]
+scenario_id = "edge-empty-orders"
+output_table = "gold.fact_sales"
+pytest_nodeid = "tests/test_customer_sales_mart.py::test_fact_sales_scenario[edge-empty-orders]"
+expected_red = true
+requirement = { capability = "customer-sales-mart", name = "Contrato de orígenes y salidas" }
+
+[[mappings]]
+scenario_id = "edge-empty-sources"
+output_table = "gold.fact_sales"
+pytest_nodeid = "tests/test_customer_sales_mart.py::test_fact_sales_scenario[edge-empty-sources]"
+expected_red = true
+requirement = { capability = "customer-sales-mart", name = "Contrato de orígenes y salidas" }
+
+[[mappings]]
+scenario_id = "duplicates-latest-customer-version-wins"
+output_table = "gold.fact_sales"
+pytest_nodeid = "tests/test_customer_sales_mart.py::test_fact_sales_scenario[duplicates-latest-customer-version-wins]"
+expected_red = true
+requirement = { capability = "customer-sales-mart", name = "Ventas completadas del hecho" }
+
+[[mappings]]
+scenario_id = "duplicates-tie-break-lowest-name"
+output_table = "gold.fact_sales"
+pytest_nodeid = "tests/test_customer_sales_mart.py::test_fact_sales_scenario[duplicates-tie-break-lowest-name]"
+expected_red = true
+requirement = { capability = "customer-sales-mart", name = "Versión vigente del cliente" }
+
+[[mappings]]
+scenario_id = "duplicates-identical-customer-rows"
+output_table = "gold.fact_sales"
+pytest_nodeid = "tests/test_customer_sales_mart.py::test_fact_sales_scenario[duplicates-identical-customer-rows]"
+expected_red = true
+requirement = { capability = "customer-sales-mart", name = "Versión vigente del cliente" }
+
+[[mappings]]
+scenario_id = "nulls-required-customer-fields"
+output_table = "gold.fact_sales"
+pytest_nodeid = "tests/test_customer_sales_mart.py::test_fact_sales_scenario[nulls-required-customer-fields]"
+expected_red = true
+requirement = { capability = "customer-sales-mart", name = "Rechazo de clientes inválidos" }
+
+[[mappings]]
+scenario_id = "rejection-invalid-customer-values"
+output_table = "gold.fact_sales"
+pytest_nodeid = "tests/test_customer_sales_mart.py::test_fact_sales_scenario[rejection-invalid-customer-values]"
+expected_red = true
+requirement = { capability = "customer-sales-mart", name = "Rechazo de clientes inválidos" }
+
+[[mappings]]
+scenario_id = "rejection-newest-version-rejected"
+output_table = "gold.fact_sales"
+pytest_nodeid = "tests/test_customer_sales_mart.py::test_fact_sales_scenario[rejection-newest-version-rejected]"
+expected_red = true
+requirement = { capability = "customer-sales-mart", name = "Versión vigente del cliente" }
+
+[[mappings]]
+scenario_id = "rejection-orders-filtered-from-fact"
+output_table = "gold.fact_sales"
+pytest_nodeid = "tests/test_customer_sales_mart.py::test_fact_sales_scenario[rejection-orders-filtered-from-fact]"
+expected_red = true
+requirement = { capability = "customer-sales-mart", name = "Ventas completadas del hecho" }
+
+[[mappings]]
+scenario_id = "temporal-utc-offsets-normalized"
+output_table = "gold.fact_sales"
+pytest_nodeid = "tests/test_customer_sales_mart.py::test_fact_sales_scenario[temporal-utc-offsets-normalized]"
+expected_red = true
+requirement = { capability = "customer-sales-mart", name = "Marcas temporales en UTC" }
+
+[[mappings]]
+scenario_id = "temporal-utc-latest-by-instant"
+output_table = "gold.fact_sales"
+pytest_nodeid = "tests/test_customer_sales_mart.py::test_fact_sales_scenario[temporal-utc-latest-by-instant]"
+expected_red = true
+requirement = { capability = "customer-sales-mart", name = "Marcas temporales en UTC" }
+
+[[mappings]]
+scenario_id = "temporal-utc-tie-across-offsets"
+output_table = "gold.fact_sales"
+pytest_nodeid = "tests/test_customer_sales_mart.py::test_fact_sales_scenario[temporal-utc-tie-across-offsets]"
+expected_red = true
+requirement = { capability = "customer-sales-mart", name = "Marcas temporales en UTC" }
