@@ -235,12 +235,12 @@ def run_quality(root, domain, unit, tests_only=False):
     if violation:
         error = "output_contract_violation"
         diagnosis = "El código escribió fuera de las tablas declaradas."
-    elif any(item["suite"] == "ruff" and item["result"] != "green" for item in results):
-        error = "fixable_defect"
-        diagnosis = "Ruff encontró defectos de estilo o de formato."
     elif environment_error:
         error = "test_environment_error"
         diagnosis = public_cause(error)
+    elif any(item["suite"] == "ruff" and item["result"] != "green" for item in results):
+        error = "fixable_defect"
+        diagnosis = "Ruff encontró defectos de estilo o de formato."
     elif any(item["result"] != "green" for item in results):
         error = "fixable_defect"
         diagnosis = "Hay pruebas fallidas u omitidas."

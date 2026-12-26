@@ -947,7 +947,7 @@
         "id",
         "fault_code"
       ],
-      "description": "Marca un fallo simulado y autorizado en `factory.fault_injections`; solo existe si se aplicó, y solo en el repositorio de aceptación.",
+      "description": "Marca un fallo simulado y autorizado en `factory.fault_injections`; solo existe si se aplicó a una ejecución del repositorio de aceptación.",
       "properties": {
         "id": {
           "type": "string",

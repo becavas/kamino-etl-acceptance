@@ -1,6 +1,8 @@
 """Genera y comprueba byte a byte el bloque de nombres y el recurso del bundle."""
 
 import argparse
+import graphlib
+import heapq
 import json
 import re
 import sys
@@ -222,6 +224,27 @@ def resource_relative_path(unit):
     return f"resources/{unit.replace('_', '-')}.job.yml"
 
 
+def ordered_tasks(package):
+    """Recorre las tareas en orden topológico, con desempate alfabético."""
+    tasks = {task["task_key"]: task for task in package["tasks"]}
+    graph = graphlib.TopologicalSorter({key: task["depends_on"] for key, task in tasks.items()})
+    try:
+        graph.prepare()
+    except graphlib.CycleError as error:
+        raise ToolError(
+            "invalid_schema",
+            "Identificadores repetidos o referencias inválidas en orígenes o tareas.",
+        ) from error
+    ready = list(graph.get_ready())
+    heapq.heapify(ready)
+    while ready:
+        key = heapq.heappop(ready)
+        yield tasks[key]
+        graph.done(key)
+        for successor in graph.get_ready():
+            heapq.heappush(ready, successor)
+
+
 def render_job_resource(package):
     """Genera de forma determinista `resources/<unidad>.job.yml` para 0.1 o 0.2."""
     domain = package["domain"]
@@ -242,14 +265,31 @@ def render_job_resource(package):
             "          spec:\n"
             '            environment_version: "4"\n'
         )
-    tasks = package.get("tasks") or []
-    if len(tasks) != 1:
-        raise ToolError("invalid_schema", "El generador de varias tareas está diferido.")
-    task = tasks[0]
+    lines = []
     params = (
         '["--catalog", "{{job.parameters.catalog}}", '
         '"--dossier-schema", "{{job.parameters.dossier_schema}}"]'
     )
+    for task in ordered_tasks(package):
+        key = task["task_key"]
+        lines.append(f"        - task_key: {key}\n")
+        if task["depends_on"]:
+            lines.append("          depends_on:\n")
+            lines.extend(
+                f"            - task_key: {dependency}\n"
+                for dependency in sorted(task["depends_on"])
+            )
+        lines.extend(
+            (
+                "          max_retries: 0\n",
+                "          disable_auto_optimization: true\n",
+                "          spark_python_task:\n",
+                f"            python_file: ../{prefix}/{task['entrypoint']}\n",
+                f"            parameters: {params}\n",
+                "          environment_key: default\n",
+            )
+        )
+    task_yaml = "".join(lines)
     return (
         "resources:\n"
         "  jobs:\n"
@@ -265,13 +305,7 @@ def render_job_resource(package):
         "        - name: dossier_schema\n"
         '          default: "none"\n'
         "      tasks:\n"
-        f"        - task_key: {task['task_key']}\n"
-        "          max_retries: 0\n"
-        "          disable_auto_optimization: true\n"
-        "          spark_python_task:\n"
-        f"            python_file: ../{prefix}/{task['entrypoint']}\n"
-        f"            parameters: {params}\n"
-        "          environment_key: default\n"
+        f"{task_yaml}"
         "      environments:\n"
         "        - environment_key: default\n"
         "          spec:\n"
