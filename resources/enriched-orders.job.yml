@@ -1,7 +1,7 @@
 resources:
   jobs:
     etl_sales_enriched_orders:
-      name: "[${bundle.target}] etl_sales_enriched_orders"
+      name: "etl_sales_enriched_orders"
       max_concurrent_runs: 1
       queue:
         enabled: true

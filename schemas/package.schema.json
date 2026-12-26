@@ -244,6 +244,7 @@
             }
           },
           "outputs": {
+            "maxItems": 1,
             "items": {
               "properties": {
                 "columns": {
