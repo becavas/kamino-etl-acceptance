@@ -83,7 +83,7 @@ def publish(spark, enriched, target):
     """Reescribe la salida entera con tipos y nulabilidad explícitos (TR-05)."""
     fields = ", ".join(f"`{column}` {data_type} NOT NULL" for column, data_type in OUTPUT_COLUMNS)
     spark.sql(f"CREATE OR REPLACE TABLE {target} ({fields}) USING DELTA")
-    enriched.select(*(column for column, _ in OUTPUT_COLUMNS)).limit(0).write.insertInto(target)
+    enriched.select(*(column for column, _ in OUTPUT_COLUMNS)).write.insertInto(target)
 
 
 def main():
