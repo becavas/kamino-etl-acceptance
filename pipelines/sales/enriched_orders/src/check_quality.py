@@ -1,4 +1,4 @@
-"""Entrada de la unidad ETL pendiente de implementación."""
+"""Comprueba la calidad de silver.enriched_orders sin escribir nada (QR-01)."""
 
 import argparse
 
@@ -39,10 +39,38 @@ def output_table(arguments, name):
 # <<< factory:names
 
 
+TARGET = "silver.enriched_orders"
+KEY = "order_id"
+
+
+def count_violations(published):
+    """Cuenta los order_id repetidos y las filas con algún valor nulo (QR-01)."""
+    from pyspark.sql import functions as sf
+
+    duplicated = (
+        published.groupBy(KEY).count().where(sf.col(KEY).isNull() | (sf.col("count") > 1)).count()
+    )
+    any_null = sf.lit(False)
+    for column in published.columns:
+        any_null = any_null | sf.col(column).isNull()
+    with_nulls = published.where(any_null).count()
+    return duplicated, with_nulls
+
+
 def main():
-    """Ejecuta la tarea declarada en el contrato."""
-    parse_arguments()
-    raise NotImplementedError("La transformación está pendiente de implementación.")
+    """Comprueba silver.enriched_orders sin escribir nada y falla si incumple QR-01."""
+    from pyspark.sql import SparkSession
+
+    arguments = parse_arguments()
+    spark = SparkSession.builder.getOrCreate()
+    spark.conf.set("spark.sql.session.timeZone", "UTC")
+    published = spark.table(output_table(arguments, TARGET))
+    duplicated, with_nulls = count_violations(published)
+    if duplicated or with_nulls:
+        raise RuntimeError(
+            f"QR-01 incumplida en {TARGET}: {duplicated} order_id repetidos o nulos y "
+            f"{with_nulls} filas con valores nulos."
+        )
 
 
 if __name__ == "__main__":

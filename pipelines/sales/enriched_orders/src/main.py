@@ -1,4 +1,4 @@
-"""Entrada de la unidad ETL pendiente de implementación."""
+"""Transforma bronze.orders y bronze.customers en silver.enriched_orders."""
 
 import argparse
 
@@ -39,10 +39,63 @@ def output_table(arguments, name):
 # <<< factory:names
 
 
+TARGET = "silver.enriched_orders"
+ORDER_COLUMNS = (
+    ("order_id", "STRING"),
+    ("customer_id", "STRING"),
+    ("order_date", "DATE"),
+    ("order_status", "STRING"),
+    ("net_amount_usd", "DECIMAL(12,2)"),
+)
+OUTPUT_COLUMNS = (
+    *ORDER_COLUMNS,
+    ("is_known_customer", "BOOLEAN"),
+    ("updated_at", "TIMESTAMP"),
+)
+
+
+def known_customer_ids(customers):
+    """Devuelve los customer_id distintos tras quitar espacios y pasar a mayúsculas (TR-02)."""
+    from pyspark.sql import functions as sf
+
+    normalized = sf.upper(sf.trim(sf.col("customer_id")))
+    return (
+        customers.select(normalized.alias("known_customer_id"))
+        .where(sf.col("known_customer_id").isNotNull() & (sf.col("known_customer_id") != ""))
+        .distinct()
+    )
+
+
+def enrich_orders(orders, customers):
+    """Copia cada pedido sin cambios y marca si su cliente es conocido (TR-01, TR-03)."""
+    from pyspark.sql import functions as sf
+
+    known = known_customer_ids(customers)
+    joined = orders.join(known, orders["customer_id"] == known["known_customer_id"], how="left")
+    return joined.select(
+        *(sf.col(column).cast(data_type).alias(column) for column, data_type in ORDER_COLUMNS),
+        sf.col("known_customer_id").isNotNull().cast("BOOLEAN").alias("is_known_customer"),
+        sf.col("updated_at").cast("TIMESTAMP").alias("updated_at"),
+    )
+
+
+def publish(spark, enriched, target):
+    """Reescribe la salida entera con tipos y nulabilidad explícitos (TR-05)."""
+    fields = ", ".join(f"`{column}` {data_type} NOT NULL" for column, data_type in OUTPUT_COLUMNS)
+    spark.sql(f"CREATE OR REPLACE TABLE {target} ({fields}) USING DELTA")
+    enriched.select(*(column for column, _ in OUTPUT_COLUMNS)).limit(0).write.insertInto(target)
+
+
 def main():
-    """Ejecuta la tarea declarada en el contrato."""
-    parse_arguments()
-    raise NotImplementedError("La transformación está pendiente de implementación.")
+    """Publica silver.enriched_orders con una fila por pedido y la marca de cliente conocido."""
+    from pyspark.sql import SparkSession
+
+    arguments = parse_arguments()
+    spark = SparkSession.builder.getOrCreate()
+    spark.conf.set("spark.sql.session.timeZone", "UTC")
+    orders = spark.table(source_table(arguments, "orders"))
+    customers = spark.table(source_table(arguments, "customers"))
+    publish(spark, enrich_orders(orders, customers), output_table(arguments, TARGET))
 
 
 if __name__ == "__main__":
