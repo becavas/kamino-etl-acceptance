@@ -1,0 +1,93 @@
+schema_version = "0.2"
+domain = "sales"
+unit = "orders"
+etl_model = "granular"
+timezone = "UTC"
+parameters = {}
+
+[rerun]
+mode = "incremental_merge"
+
+[[sources]]
+id = "orders_csv"
+kind = "volume"
+volume = "landing.orders_files"
+format = "csv"
+key = ["order_id", "customer_id"]
+
+[sources.csv_options]
+delimiter = ","
+null_value = ""
+timestamp_format = "yyyy-MM-dd'T'HH:mm:ssXXX"
+
+[[sources.columns]]
+name = "order_id"
+data_type = "STRING"
+nullable = true
+
+[[sources.columns]]
+name = "customer_id"
+data_type = "STRING"
+nullable = true
+
+[[sources.columns]]
+name = "order_date"
+data_type = "DATE"
+nullable = true
+
+[[sources.columns]]
+name = "order_status"
+data_type = "STRING"
+nullable = true
+
+[[sources.columns]]
+name = "net_amount_usd"
+data_type = "DECIMAL(12,2)"
+nullable = true
+
+[[sources.columns]]
+name = "updated_at"
+data_type = "TIMESTAMP"
+nullable = true
+
+[[outputs]]
+table = "bronze.orders"
+layer = "bronze"
+primary_key = ["order_id"]
+comparator = "except_all"
+
+[[outputs.columns]]
+name = "order_id"
+data_type = "STRING"
+nullable = false
+
+[[outputs.columns]]
+name = "customer_id"
+data_type = "STRING"
+nullable = false
+
+[[outputs.columns]]
+name = "order_date"
+data_type = "DATE"
+nullable = false
+
+[[outputs.columns]]
+name = "order_status"
+data_type = "STRING"
+nullable = false
+
+[[outputs.columns]]
+name = "net_amount_usd"
+data_type = "DECIMAL(12,2)"
+nullable = false
+
+[[outputs.columns]]
+name = "updated_at"
+data_type = "TIMESTAMP"
+nullable = false
+
+[[tasks]]
+task_key = "ingest_orders"
+entrypoint = "src/main.py"
+outputs = ["bronze.orders"]
+depends_on = []
