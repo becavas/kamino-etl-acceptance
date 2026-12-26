@@ -2,6 +2,9 @@ bundle:
   name: etl_pipelines
   databricks_cli_version: '1.32.0'
 
+workspace:
+  root_path: /Workspace/Deployments/${bundle.target}/${bundle.name}
+
 include:
   - resources/*.yml
 

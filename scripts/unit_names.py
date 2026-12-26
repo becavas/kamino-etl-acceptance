@@ -255,7 +255,7 @@ def render_job_resource(package):
         layer = package["outputs"][0]["layer"]
         return (
             "resources:\n  jobs:\n"
-            f'    {job}:\n      name: "[${{bundle.target}}] {job}"\n      tasks:\n'
+            f'    {job}:\n      name: "{job}"\n      tasks:\n'
             f"        - task_key: transform_{layer}\n          spark_python_task:\n"
             f"            python_file: ../{prefix}/src/main.py\n"
             '            parameters: ["--catalog", "${var.catalog}"]\n'
@@ -294,7 +294,7 @@ def render_job_resource(package):
         "resources:\n"
         "  jobs:\n"
         f"    {job}:\n"
-        f'      name: "[${{bundle.target}}] {job}"\n'
+        f'      name: "{job}"\n'
         f"      max_concurrent_runs: {JOB_MAX_CONCURRENT_RUNS}\n"
         "      queue:\n"
         "        enabled: true\n"

@@ -1,7 +1,7 @@
 resources:
   jobs:
     etl_product_catalog_deduplicated_products:
-      name: "[${bundle.target}] etl_product_catalog_deduplicated_products"
+      name: "etl_product_catalog_deduplicated_products"
       tasks:
         - task_key: transform_silver
           spark_python_task:
