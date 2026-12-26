@@ -1,0 +1,394 @@
+# Escenarios sintéticos aislados para gold.dim_customer y gold.fact_sales a partir de
+# bronze.customers y silver.enriched_orders. Una columna ausente en una fila representa un nulo.
+# Fechas, marcas temporales y decimales se escriben como texto ISO 8601; las marcas temporales
+# esperadas se expresan en UTC. Cada escenario usa valores de customer_id y order_id exclusivos
+# (comparados sin espacios laterales y en mayúsculas). Los customer_id de silver.enriched_orders
+# ya llegan normalizados desde la unidad enriched_orders.
+
+schema_version = "0.2"
+unit = "customer_sales_mart"
+timezone = "UTC"
+
+[[scenarios]]
+id = "nominal-completed-sales-take-dimension"
+category = "nominal"
+description = "Dos clientes válidos llegan a la dimensión; sus pedidos COMPLETED con importe positivo llegan al hecho con el segmento y el país de la dimensión, y un pedido SHIPPED no."
+acceptance_batch = 1
+
+[scenarios.inputs]
+bronze_customers = [
+  { customer_id = "CS-101", customer_name = "Ana Ruiz", customer_segment = "RETAIL", country_code = "ES", is_active = true, updated_at = "2026-11-01T10:00:00Z" },
+  { customer_id = "CS-102", customer_name = "Bruno Diaz", customer_segment = "WHOLESALE", country_code = "MX", is_active = true, updated_at = "2026-11-02T10:00:00Z" },
+]
+enriched_orders = [
+  { order_id = "SO-1001", customer_id = "CS-101", order_date = "2026-12-01", order_status = "COMPLETED", net_amount_usd = "120.50", is_known_customer = true, updated_at = "2026-12-01T10:00:00Z" },
+  { order_id = "SO-1002", customer_id = "CS-102", order_date = "2026-12-02", order_status = "COMPLETED", net_amount_usd = "75.00", is_known_customer = true, updated_at = "2026-12-02T11:30:00Z" },
+  { order_id = "SO-1003", customer_id = "CS-101", order_date = "2026-12-03", order_status = "SHIPPED", net_amount_usd = "40.00", is_known_customer = true, updated_at = "2026-12-03T09:00:00Z" },
+]
+
+[scenarios.expected]
+"gold.dim_customer" = [
+  { customer_id = "CS-101", customer_name = "Ana Ruiz", customer_segment = "RETAIL", country_code = "ES", is_active = true, updated_at = "2026-11-01T10:00:00Z" },
+  { customer_id = "CS-102", customer_name = "Bruno Diaz", customer_segment = "WHOLESALE", country_code = "MX", is_active = true, updated_at = "2026-11-02T10:00:00Z" },
+]
+"gold.fact_sales" = [
+  { order_id = "SO-1001", customer_id = "CS-101", customer_segment = "RETAIL", country_code = "ES", order_date = "2026-12-01", net_amount_usd = "120.50", updated_at = "2026-12-01T10:00:00Z" },
+  { order_id = "SO-1002", customer_id = "CS-102", customer_segment = "WHOLESALE", country_code = "MX", order_date = "2026-12-02", net_amount_usd = "75.00", updated_at = "2026-12-02T11:30:00Z" },
+]
+
+[[scenarios]]
+id = "nominal-customer-without-sales-in-dimension"
+category = "nominal"
+description = "Un cliente válido sin pedidos llega a la dimensión y no genera filas en el hecho; otro cliente con un pedido COMPLETED genera una venta."
+acceptance_batch = 1
+
+[scenarios.inputs]
+bronze_customers = [
+  { customer_id = "CS-111", customer_name = "Carmen Leon", customer_segment = "PREMIUM", country_code = "CO", is_active = true, updated_at = "2026-11-03T08:00:00Z" },
+  { customer_id = "CS-112", customer_name = "Dario Paz", customer_segment = "RETAIL", country_code = "PE", is_active = false, updated_at = "2026-11-04T08:00:00Z" },
+]
+enriched_orders = [
+  { order_id = "SO-1101", customer_id = "CS-111", order_date = "2026-12-04", order_status = "COMPLETED", net_amount_usd = "310.00", is_known_customer = true, updated_at = "2026-12-04T09:00:00Z" },
+]
+
+[scenarios.expected]
+"gold.dim_customer" = [
+  { customer_id = "CS-111", customer_name = "Carmen Leon", customer_segment = "PREMIUM", country_code = "CO", is_active = true, updated_at = "2026-11-03T08:00:00Z" },
+  { customer_id = "CS-112", customer_name = "Dario Paz", customer_segment = "RETAIL", country_code = "PE", is_active = false, updated_at = "2026-11-04T08:00:00Z" },
+]
+"gold.fact_sales" = [
+  { order_id = "SO-1101", customer_id = "CS-111", customer_segment = "PREMIUM", country_code = "CO", order_date = "2026-12-04", net_amount_usd = "310.00", updated_at = "2026-12-04T09:00:00Z" },
+]
+
+[[scenarios]]
+id = "edge-customer-text-normalization"
+category = "edge"
+description = "customer_id, customer_name, customer_segment y country_code con espacios laterales, minúsculas o espacios internos repetidos se limpian según TR-01 y el pedido toma los valores limpios."
+acceptance_batch = 1
+
+[scenarios.inputs]
+bronze_customers = [
+  { customer_id = "  cs-201 ", customer_name = "  Elena   Gomez  Rey ", customer_segment = " retail ", country_code = " es ", is_active = true, updated_at = "2026-11-05T10:00:00Z" },
+]
+enriched_orders = [
+  { order_id = "SO-2001", customer_id = "CS-201", order_date = "2026-12-05", order_status = "COMPLETED", net_amount_usd = "18.20", is_known_customer = true, updated_at = "2026-12-05T09:15:00Z" },
+]
+
+[scenarios.expected]
+"gold.dim_customer" = [
+  { customer_id = "CS-201", customer_name = "Elena Gomez Rey", customer_segment = "RETAIL", country_code = "ES", is_active = true, updated_at = "2026-11-05T10:00:00Z" },
+]
+"gold.fact_sales" = [
+  { order_id = "SO-2001", customer_id = "CS-201", customer_segment = "RETAIL", country_code = "ES", order_date = "2026-12-05", net_amount_usd = "18.20", updated_at = "2026-12-05T09:15:00Z" },
+]
+
+[[scenarios]]
+id = "edge-segment-and-active-defaults"
+category = "edge"
+description = "Un customer_segment nulo o vacío tras quitar espacios se guarda como STANDARD y un is_active nulo como false; la venta toma STANDARD de la dimensión."
+acceptance_batch = 1
+
+[scenarios.inputs]
+bronze_customers = [
+  { customer_id = "CS-211", customer_name = "Fabio Cano", country_code = "AR", updated_at = "2026-11-06T10:00:00Z" },
+  { customer_id = "CS-212", customer_name = "Gloria Mesa", customer_segment = "   ", country_code = "CL", is_active = true, updated_at = "2026-11-06T11:00:00Z" },
+  { customer_id = "CS-213", customer_name = "Hector Vidal", customer_segment = "", country_code = "UY", is_active = false, updated_at = "2026-11-06T12:00:00Z" },
+]
+enriched_orders = [
+  { order_id = "SO-2101", customer_id = "CS-211", order_date = "2026-12-06", order_status = "COMPLETED", net_amount_usd = "64.00", is_known_customer = true, updated_at = "2026-12-06T14:00:00Z" },
+  { order_id = "SO-2102", customer_id = "CS-212", order_date = "2026-12-06", order_status = "COMPLETED", net_amount_usd = "12.40", is_known_customer = true, updated_at = "2026-12-06T15:00:00Z" },
+]
+
+[scenarios.expected]
+"gold.dim_customer" = [
+  { customer_id = "CS-211", customer_name = "Fabio Cano", customer_segment = "STANDARD", country_code = "AR", is_active = false, updated_at = "2026-11-06T10:00:00Z" },
+  { customer_id = "CS-212", customer_name = "Gloria Mesa", customer_segment = "STANDARD", country_code = "CL", is_active = true, updated_at = "2026-11-06T11:00:00Z" },
+  { customer_id = "CS-213", customer_name = "Hector Vidal", customer_segment = "STANDARD", country_code = "UY", is_active = false, updated_at = "2026-11-06T12:00:00Z" },
+]
+"gold.fact_sales" = [
+  { order_id = "SO-2101", customer_id = "CS-211", customer_segment = "STANDARD", country_code = "AR", order_date = "2026-12-06", net_amount_usd = "64.00", updated_at = "2026-12-06T14:00:00Z" },
+  { order_id = "SO-2102", customer_id = "CS-212", customer_segment = "STANDARD", country_code = "CL", order_date = "2026-12-06", net_amount_usd = "12.40", updated_at = "2026-12-06T15:00:00Z" },
+]
+
+[[scenarios]]
+id = "edge-empty-orders"
+category = "edge"
+description = "Sin pedidos en silver.enriched_orders, la dimensión se publica con el cliente válido y el hecho queda vacío."
+acceptance_batch = 1
+
+[scenarios.inputs]
+bronze_customers = [
+  { customer_id = "CS-221", customer_name = "Irene Sanz", customer_segment = "RETAIL", country_code = "PT", is_active = true, updated_at = "2026-11-07T12:00:00Z" },
+]
+enriched_orders = []
+
+[scenarios.expected]
+"gold.dim_customer" = [
+  { customer_id = "CS-221", customer_name = "Irene Sanz", customer_segment = "RETAIL", country_code = "PT", is_active = true, updated_at = "2026-11-07T12:00:00Z" },
+]
+"gold.fact_sales" = []
+
+[[scenarios]]
+id = "edge-empty-sources"
+category = "edge"
+description = "Con bronze.customers y silver.enriched_orders vacías, las dos salidas quedan vacías."
+acceptance_batch = 1
+
+[scenarios.inputs]
+bronze_customers = []
+enriched_orders = []
+
+[scenarios.expected]
+"gold.dim_customer" = []
+"gold.fact_sales" = []
+
+[[scenarios]]
+id = "duplicates-latest-customer-version-wins"
+category = "duplicates"
+description = "Tres versiones del mismo customer_id normalizado dejan una sola fila con la de updated_at más reciente, y la venta usa ese segmento y país vigentes."
+acceptance_batch = 1
+
+[scenarios.inputs]
+bronze_customers = [
+  { customer_id = "CS-301", customer_name = "Jorge Perez", customer_segment = "RETAIL", country_code = "ES", is_active = true, updated_at = "2026-11-01T09:00:00Z" },
+  { customer_id = " cs-301 ", customer_name = "Jorge Perez", customer_segment = "WHOLESALE", country_code = "PT", is_active = false, updated_at = "2026-11-15T09:00:00Z" },
+  { customer_id = "Cs-301", customer_name = "Jorge Perez Old", customer_segment = "PREMIUM", country_code = "FR", is_active = true, updated_at = "2026-11-10T09:00:00Z" },
+]
+enriched_orders = [
+  { order_id = "SO-3001", customer_id = "CS-301", order_date = "2026-12-07", order_status = "COMPLETED", net_amount_usd = "80.00", is_known_customer = true, updated_at = "2026-12-07T10:00:00Z" },
+]
+
+[scenarios.expected]
+"gold.dim_customer" = [
+  { customer_id = "CS-301", customer_name = "Jorge Perez", customer_segment = "WHOLESALE", country_code = "PT", is_active = false, updated_at = "2026-11-15T09:00:00Z" },
+]
+"gold.fact_sales" = [
+  { order_id = "SO-3001", customer_id = "CS-301", customer_segment = "WHOLESALE", country_code = "PT", order_date = "2026-12-07", net_amount_usd = "80.00", updated_at = "2026-12-07T10:00:00Z" },
+]
+
+[[scenarios]]
+id = "duplicates-tie-break-lowest-name"
+category = "duplicates"
+description = "Dos versiones del mismo cliente con el mismo updated_at dejan la de customer_name menor en orden alfabético, y la venta toma su segmento y país."
+acceptance_batch = 1
+
+[scenarios.inputs]
+bronze_customers = [
+  { customer_id = "CS-311", customer_name = "Lucia Soto", customer_segment = "RETAIL", country_code = "ES", is_active = true, updated_at = "2026-11-20T08:00:00Z" },
+  { customer_id = "CS-311", customer_name = "Beatriz Soto", customer_segment = "PREMIUM", country_code = "FR", is_active = true, updated_at = "2026-11-20T08:00:00Z" },
+]
+enriched_orders = [
+  { order_id = "SO-3101", customer_id = "CS-311", order_date = "2026-12-08", order_status = "COMPLETED", net_amount_usd = "95.00", is_known_customer = true, updated_at = "2026-12-08T09:00:00Z" },
+]
+
+[scenarios.expected]
+"gold.dim_customer" = [
+  { customer_id = "CS-311", customer_name = "Beatriz Soto", customer_segment = "PREMIUM", country_code = "FR", is_active = true, updated_at = "2026-11-20T08:00:00Z" },
+]
+"gold.fact_sales" = [
+  { order_id = "SO-3101", customer_id = "CS-311", customer_segment = "PREMIUM", country_code = "FR", order_date = "2026-12-08", net_amount_usd = "95.00", updated_at = "2026-12-08T09:00:00Z" },
+]
+
+[[scenarios]]
+id = "duplicates-identical-customer-rows"
+category = "duplicates"
+description = "Un cliente repetido de forma idéntica queda una sola vez en la dimensión y no duplica sus ventas."
+acceptance_batch = 1
+
+[scenarios.inputs]
+bronze_customers = [
+  { customer_id = "CS-321", customer_name = "Marco Gil", customer_segment = "RETAIL", country_code = "IT", is_active = true, updated_at = "2026-11-21T10:00:00Z" },
+  { customer_id = "CS-321", customer_name = "Marco Gil", customer_segment = "RETAIL", country_code = "IT", is_active = true, updated_at = "2026-11-21T10:00:00Z" },
+]
+enriched_orders = [
+  { order_id = "SO-3201", customer_id = "CS-321", order_date = "2026-12-09", order_status = "COMPLETED", net_amount_usd = "22.00", is_known_customer = true, updated_at = "2026-12-09T08:00:00Z" },
+  { order_id = "SO-3202", customer_id = "CS-321", order_date = "2026-12-09", order_status = "COMPLETED", net_amount_usd = "23.00", is_known_customer = true, updated_at = "2026-12-09T08:30:00Z" },
+]
+
+[scenarios.expected]
+"gold.dim_customer" = [
+  { customer_id = "CS-321", customer_name = "Marco Gil", customer_segment = "RETAIL", country_code = "IT", is_active = true, updated_at = "2026-11-21T10:00:00Z" },
+]
+"gold.fact_sales" = [
+  { order_id = "SO-3201", customer_id = "CS-321", customer_segment = "RETAIL", country_code = "IT", order_date = "2026-12-09", net_amount_usd = "22.00", updated_at = "2026-12-09T08:00:00Z" },
+  { order_id = "SO-3202", customer_id = "CS-321", customer_segment = "RETAIL", country_code = "IT", order_date = "2026-12-09", net_amount_usd = "23.00", updated_at = "2026-12-09T08:30:00Z" },
+]
+
+[[scenarios]]
+id = "nulls-required-customer-fields"
+category = "nulls"
+description = "Clientes sin customer_id, sin customer_name, sin updated_at o sin country_code no llegan a la dimensión y sus pedidos no llegan al hecho; un cliente con segmento e is_active nulos sí llega."
+acceptance_batch = 1
+
+[scenarios.inputs]
+bronze_customers = [
+  { customer_name = "Nora Sin Codigo", customer_segment = "RETAIL", country_code = "ES", is_active = true, updated_at = "2026-11-22T07:00:00Z" },
+  { customer_id = "CS-401", customer_segment = "RETAIL", country_code = "ES", is_active = true, updated_at = "2026-11-22T07:10:00Z" },
+  { customer_id = "CS-402", customer_name = "Oscar Rios", customer_segment = "RETAIL", country_code = "ES", is_active = true },
+  { customer_id = "CS-403", customer_name = "Paula Roca", customer_segment = "RETAIL", is_active = true, updated_at = "2026-11-22T07:20:00Z" },
+  { customer_id = "CS-404", customer_name = "Quique Luna", country_code = "BR", updated_at = "2026-11-22T07:30:00Z" },
+]
+enriched_orders = [
+  { order_id = "SO-4001", customer_id = "CS-401", order_date = "2026-12-10", order_status = "COMPLETED", net_amount_usd = "30.00", is_known_customer = true, updated_at = "2026-12-10T10:00:00Z" },
+  { order_id = "SO-4002", customer_id = "CS-402", order_date = "2026-12-10", order_status = "COMPLETED", net_amount_usd = "31.00", is_known_customer = true, updated_at = "2026-12-10T10:05:00Z" },
+  { order_id = "SO-4003", customer_id = "CS-403", order_date = "2026-12-10", order_status = "COMPLETED", net_amount_usd = "32.00", is_known_customer = true, updated_at = "2026-12-10T10:10:00Z" },
+  { order_id = "SO-4004", customer_id = "CS-404", order_date = "2026-12-10", order_status = "COMPLETED", net_amount_usd = "33.00", is_known_customer = true, updated_at = "2026-12-10T10:15:00Z" },
+]
+
+[scenarios.expected]
+"gold.dim_customer" = [
+  { customer_id = "CS-404", customer_name = "Quique Luna", customer_segment = "STANDARD", country_code = "BR", is_active = false, updated_at = "2026-11-22T07:30:00Z" },
+]
+"gold.fact_sales" = [
+  { order_id = "SO-4004", customer_id = "CS-404", customer_segment = "STANDARD", country_code = "BR", order_date = "2026-12-10", net_amount_usd = "33.00", updated_at = "2026-12-10T10:15:00Z" },
+]
+
+[[scenarios]]
+id = "rejection-invalid-customer-values"
+category = "rejection"
+description = "Clientes con customer_id o customer_name vacíos tras quitar espacios o con country_code distinto de dos letras se rechazan; un country_code con espacios y minúsculas se acepta limpio."
+acceptance_batch = 1
+
+[scenarios.inputs]
+bronze_customers = [
+  { customer_id = "", customer_name = "Rosa Codigo Vacio", customer_segment = "RETAIL", country_code = "ES", is_active = true, updated_at = "2026-11-23T10:00:00Z" },
+  { customer_id = "   ", customer_name = "Sergio Codigo Espacios", customer_segment = "RETAIL", country_code = "ES", is_active = true, updated_at = "2026-11-23T10:05:00Z" },
+  { customer_id = "CS-501", customer_name = "   ", customer_segment = "RETAIL", country_code = "ES", is_active = true, updated_at = "2026-11-23T10:10:00Z" },
+  { customer_id = "CS-502", customer_name = "Tomas Tres Letras", customer_segment = "RETAIL", country_code = "ESP", is_active = true, updated_at = "2026-11-23T10:15:00Z" },
+  { customer_id = "CS-503", customer_name = "Ursula Digito", customer_segment = "RETAIL", country_code = "E1", is_active = true, updated_at = "2026-11-23T10:20:00Z" },
+  { customer_id = "CS-504", customer_name = "Victor Una Letra", customer_segment = "RETAIL", country_code = " e ", is_active = true, updated_at = "2026-11-23T10:25:00Z" },
+  { customer_id = "CS-505", customer_name = "Wanda Valida", customer_segment = "RETAIL", country_code = " pt ", is_active = true, updated_at = "2026-11-23T10:30:00Z" },
+]
+enriched_orders = [
+  { order_id = "SO-5001", customer_id = "CS-502", order_date = "2026-12-11", order_status = "COMPLETED", net_amount_usd = "40.00", is_known_customer = true, updated_at = "2026-12-11T10:00:00Z" },
+  { order_id = "SO-5002", customer_id = "CS-505", order_date = "2026-12-11", order_status = "COMPLETED", net_amount_usd = "41.00", is_known_customer = true, updated_at = "2026-12-11T10:05:00Z" },
+]
+
+[scenarios.expected]
+"gold.dim_customer" = [
+  { customer_id = "CS-505", customer_name = "Wanda Valida", customer_segment = "RETAIL", country_code = "PT", is_active = true, updated_at = "2026-11-23T10:30:00Z" },
+]
+"gold.fact_sales" = [
+  { order_id = "SO-5002", customer_id = "CS-505", customer_segment = "RETAIL", country_code = "PT", order_date = "2026-12-11", net_amount_usd = "41.00", updated_at = "2026-12-11T10:05:00Z" },
+]
+
+[[scenarios]]
+id = "rejection-newest-version-rejected"
+category = "rejection"
+description = "Si la versión más reciente de un cliente se rechaza por su country_code, la dimensión conserva la versión válida anterior y la venta usa sus valores."
+acceptance_batch = 1
+
+[scenarios.inputs]
+bronze_customers = [
+  { customer_id = "CS-511", customer_name = "Ximena Prado", customer_segment = "WHOLESALE", country_code = "XYZ", is_active = true, updated_at = "2026-11-24T10:00:00Z" },
+  { customer_id = "CS-511", customer_name = "Ximena Prado", customer_segment = "RETAIL", country_code = "IT", is_active = true, updated_at = "2026-11-14T10:00:00Z" },
+]
+enriched_orders = [
+  { order_id = "SO-5101", customer_id = "CS-511", order_date = "2026-12-12", order_status = "COMPLETED", net_amount_usd = "55.00", is_known_customer = true, updated_at = "2026-12-12T12:00:00Z" },
+]
+
+[scenarios.expected]
+"gold.dim_customer" = [
+  { customer_id = "CS-511", customer_name = "Ximena Prado", customer_segment = "RETAIL", country_code = "IT", is_active = true, updated_at = "2026-11-14T10:00:00Z" },
+]
+"gold.fact_sales" = [
+  { order_id = "SO-5101", customer_id = "CS-511", customer_segment = "RETAIL", country_code = "IT", order_date = "2026-12-12", net_amount_usd = "55.00", updated_at = "2026-12-12T12:00:00Z" },
+]
+
+[[scenarios]]
+id = "rejection-orders-filtered-from-fact"
+category = "rejection"
+description = "Solo llegan al hecho los pedidos COMPLETED con net_amount_usd mayor que cero de clientes de la dimensión; se excluyen importes 0.00 y negativos, otros estados y clientes ausentes."
+acceptance_batch = 1
+
+[scenarios.inputs]
+bronze_customers = [
+  { customer_id = "CS-521", customer_name = "Yago Ferrer", customer_segment = "RETAIL", country_code = "DE", is_active = true, updated_at = "2026-11-25T10:00:00Z" },
+]
+enriched_orders = [
+  { order_id = "SO-5201", customer_id = "CS-521", order_date = "2026-12-13", order_status = "COMPLETED", net_amount_usd = "0.00", is_known_customer = true, updated_at = "2026-12-13T10:00:00Z" },
+  { order_id = "SO-5202", customer_id = "CS-521", order_date = "2026-12-13", order_status = "COMPLETED", net_amount_usd = "-5.00", is_known_customer = true, updated_at = "2026-12-13T10:05:00Z" },
+  { order_id = "SO-5203", customer_id = "CS-521", order_date = "2026-12-13", order_status = "COMPLETED", net_amount_usd = "0.01", is_known_customer = true, updated_at = "2026-12-13T10:10:00Z" },
+  { order_id = "SO-5204", customer_id = "CS-521", order_date = "2026-12-13", order_status = "CANCELLED", net_amount_usd = "50.00", is_known_customer = true, updated_at = "2026-12-13T10:15:00Z" },
+  { order_id = "SO-5205", customer_id = "CS-521", order_date = "2026-12-31", order_status = "COMPLETED", net_amount_usd = "9999999999.99", is_known_customer = true, updated_at = "2026-12-31T23:59:59Z" },
+  { order_id = "SO-5206", customer_id = "CS-529", order_date = "2026-12-13", order_status = "COMPLETED", net_amount_usd = "60.00", is_known_customer = false, updated_at = "2026-12-13T10:20:00Z" },
+]
+
+[scenarios.expected]
+"gold.dim_customer" = [
+  { customer_id = "CS-521", customer_name = "Yago Ferrer", customer_segment = "RETAIL", country_code = "DE", is_active = true, updated_at = "2026-11-25T10:00:00Z" },
+]
+"gold.fact_sales" = [
+  { order_id = "SO-5203", customer_id = "CS-521", customer_segment = "RETAIL", country_code = "DE", order_date = "2026-12-13", net_amount_usd = "0.01", updated_at = "2026-12-13T10:10:00Z" },
+  { order_id = "SO-5205", customer_id = "CS-521", customer_segment = "RETAIL", country_code = "DE", order_date = "2026-12-31", net_amount_usd = "9999999999.99", updated_at = "2026-12-31T23:59:59Z" },
+]
+
+[[scenarios]]
+id = "temporal-utc-offsets-normalized"
+category = "temporal_utc"
+description = "updated_at con desfase se publica como el mismo instante en UTC en la dimensión y en el hecho, y order_date no cambia aunque cambie el día en UTC."
+acceptance_batch = 1
+
+[scenarios.inputs]
+bronze_customers = [
+  { customer_id = "CS-601", customer_name = "Zoe Campos", customer_segment = "RETAIL", country_code = "CO", is_active = true, updated_at = "2026-12-01T00:30:00+02:00" },
+]
+enriched_orders = [
+  { order_id = "SO-6001", customer_id = "CS-601", order_date = "2026-12-13", order_status = "COMPLETED", net_amount_usd = "70.00", is_known_customer = true, updated_at = "2026-12-13T01:15:00+02:00" },
+  { order_id = "SO-6002", customer_id = "CS-601", order_date = "2026-12-14", order_status = "COMPLETED", net_amount_usd = "71.00", is_known_customer = true, updated_at = "2026-12-14T20:30:00-05:00" },
+]
+
+[scenarios.expected]
+"gold.dim_customer" = [
+  { customer_id = "CS-601", customer_name = "Zoe Campos", customer_segment = "RETAIL", country_code = "CO", is_active = true, updated_at = "2026-11-30T22:30:00Z" },
+]
+"gold.fact_sales" = [
+  { order_id = "SO-6001", customer_id = "CS-601", customer_segment = "RETAIL", country_code = "CO", order_date = "2026-12-13", net_amount_usd = "70.00", updated_at = "2026-12-12T23:15:00Z" },
+  { order_id = "SO-6002", customer_id = "CS-601", customer_segment = "RETAIL", country_code = "CO", order_date = "2026-12-14", net_amount_usd = "71.00", updated_at = "2026-12-15T01:30:00Z" },
+]
+
+[[scenarios]]
+id = "temporal-utc-latest-by-instant"
+category = "temporal_utc"
+description = "La versión más reciente de un cliente se decide por el instante UTC y no por la hora local escrita; la venta usa la versión vigente."
+acceptance_batch = 1
+
+[scenarios.inputs]
+bronze_customers = [
+  { customer_id = "CS-611", customer_name = "Gael Mora", customer_segment = "RETAIL", country_code = "ES", is_active = true, updated_at = "2026-11-20T10:00:00+05:00" },
+  { customer_id = "CS-611", customer_name = "Gael Mora", customer_segment = "WHOLESALE", country_code = "AR", is_active = true, updated_at = "2026-11-20T08:00:00Z" },
+]
+enriched_orders = [
+  { order_id = "SO-6101", customer_id = "CS-611", order_date = "2026-12-15", order_status = "COMPLETED", net_amount_usd = "100.00", is_known_customer = true, updated_at = "2026-12-15T12:00:00Z" },
+]
+
+[scenarios.expected]
+"gold.dim_customer" = [
+  { customer_id = "CS-611", customer_name = "Gael Mora", customer_segment = "WHOLESALE", country_code = "AR", is_active = true, updated_at = "2026-11-20T08:00:00Z" },
+]
+"gold.fact_sales" = [
+  { order_id = "SO-6101", customer_id = "CS-611", customer_segment = "WHOLESALE", country_code = "AR", order_date = "2026-12-15", net_amount_usd = "100.00", updated_at = "2026-12-15T12:00:00Z" },
+]
+
+[[scenarios]]
+id = "temporal-utc-tie-across-offsets"
+category = "temporal_utc"
+description = "Dos versiones con el mismo instante UTC escrito con desfases distintos empatan y gana el customer_name menor en orden alfabético."
+acceptance_batch = 1
+
+[scenarios.inputs]
+bronze_customers = [
+  { customer_id = "CS-621", customer_name = "Ines Vega", customer_segment = "PREMIUM", country_code = "CL", is_active = true, updated_at = "2026-11-25T12:00:00+01:00" },
+  { customer_id = "CS-621", customer_name = "Hugo Vega", customer_segment = "RETAIL", country_code = "UY", is_active = false, updated_at = "2026-11-25T11:00:00Z" },
+]
+enriched_orders = [
+  { order_id = "SO-6201", customer_id = "CS-621", order_date = "2026-12-16", order_status = "COMPLETED", net_amount_usd = "45.50", is_known_customer = true, updated_at = "2026-12-16T08:00:00Z" },
+]
+
+[scenarios.expected]
+"gold.dim_customer" = [
+  { customer_id = "CS-621", customer_name = "Hugo Vega", customer_segment = "RETAIL", country_code = "UY", is_active = false, updated_at = "2026-11-25T11:00:00Z" },
+]
+"gold.fact_sales" = [
+  { order_id = "SO-6201", customer_id = "CS-621", customer_segment = "RETAIL", country_code = "UY", order_date = "2026-12-16", net_amount_usd = "45.50", updated_at = "2026-12-16T08:00:00Z" },
+]
