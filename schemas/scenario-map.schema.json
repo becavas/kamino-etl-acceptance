@@ -40,6 +40,16 @@
             "type": "string",
             "pattern": "^[a-z0-9][a-z0-9_-]{1,62}$"
           },
+          "requirement": {
+            "description": "Requisito OpenSpec del escenario, exigido al congelar pruebas 0.2.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["capability", "name"],
+            "properties": {
+              "capability": {"type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"},
+              "name": {"type": "string", "minLength": 1}
+            }
+          },
           "output_table": {
             "type": "string",
             "minLength": 1

@@ -43,7 +43,10 @@ from validate_etl_contracts import validate_package
 
 FAULT_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 # Fallos que este script sabe simular y entornos donde se admiten.
-FAULT_ENVIRONMENTS = {"databricks_unavailable": ("dev",)}
+FAULT_ENVIRONMENTS = {
+    "databricks_unavailable": "dev",
+    "certi_environment_unavailable": "certi",
+}
 # `<requerimiento>_v<versión>_e<ejecución>` (contratos-piloto-2.md, §6.1). Excluye `none`, el valor
 # con el que el Job escribe en las tablas reales.
 DOSSIER_SCHEMA = re.compile(r"(?=.{1,63}\Z)[a-z][a-z0-9_]*_v[1-9]\d*_e[1-9]\d*", re.ASCII)
@@ -60,7 +63,7 @@ JOB_POLL_SECONDS = JOB_TIMEOUT_SECONDS + 120
 JOB_POLL_INTERVAL_SECONDS = 10
 CLI_TIMEOUT_SECONDS = 120
 # Estados finales de `runs/get` en `status.termination_details.code` y en el formato anterior
-# `state.life_cycle_state` / `state.result_state` (API de Jobs, consultada el 2026-12-24:
+# `state.life_cycle_state` / `state.result_state` (API de Jobs, consultada el 2026-12-26:
 # https://docs.databricks.com/api/jobs/v2/get-run). Lo que no está en TASK_STATUS es un fallo.
 LEGACY_TERMINAL_STATES = {"TERMINATED", "SKIPPED", "INTERNAL_ERROR"}
 TASK_STATUS = {
@@ -68,6 +71,9 @@ TASK_STATUS = {
     "CANCELED": "cancelled",
     "USER_CANCELED": "cancelled",
     "SKIPPED": "skipped",
+    "UPSTREAM_FAILED": "skipped",
+    "UPSTREAM_CANCELED": "skipped",
+    "EXCLUDED": "skipped",
 }
 # Estado del despliegue y causa según cómo acabó la corrida. `CANCELED` y `TIMEDOUT` son paradas de
 # la plataforma, por ejemplo por superar el plazo del Job; `USER_CANCELED`, la de una persona.
@@ -108,7 +114,7 @@ def requested_fault(environment, variables):
         raise ToolError(
             "invalid_input", "La inyección de fallos no está habilitada en este repositorio."
         )
-    admitted = environment in FAULT_ENVIRONMENTS.get(fault["fault_code"], ())
+    admitted = environment == FAULT_ENVIRONMENTS.get(fault["fault_code"])
     if not admitted or not FAULT_ID.fullmatch(fault["id"]):
         raise ToolError("invalid_input", "La inyección de fallos está incompleta o no es válida.")
     if variables.get("GITHUB_RUN_ATTEMPT", "1") != "1":
@@ -145,9 +151,13 @@ def require_approved_checkout(root, expected_commit_sha):
 
 
 def _simulated_outage(command, fault):
-    """Devuelve el 503 que daría la CLI, sin ejecutar la orden."""
+    """Devuelve la respuesta de la CLI, sin ejecutar la orden."""
     print(f"Fallo inyectado {fault['id']}: la orden no se envía a Databricks.")
-    stderr = "Error: API request failed with 503 Service Unavailable"
+    stderr = (
+        "Error: API request failed with 503 Service Unavailable"
+        if fault["fault_code"] == "databricks_unavailable"
+        else "Error: API request failed with 403 Forbidden"
+    )
     return subprocess.CompletedProcess(command, 1, "", stderr)
 
 
@@ -440,7 +450,8 @@ def _deploy_and_run(root, package, environment, operation, fault, dossier, batch
     ordinals = [runs + 1] if previous else range(1, runs + 1)
     try:
         for action in () if previous else ("validate", "deploy"):
-            _run_bundle(action, ["-t", environment], root, env, deadline=deadline)
+            injected = fault if environment == "certi" and action == "validate" else None
+            _run_bundle(action, ["-t", environment], root, env, injected, deadline=deadline)
         job_id = _job_id(
             package["domain"], package["unit"], environment, root, env, deadline=deadline
         )
@@ -530,7 +541,8 @@ def deploy_bundle(
     env = oidc_environment()
     run_id = None
     for action in ("validate", "deploy"):
-        _run_bundle(action, ["-t", environment], root, env)
+        injected = fault if environment == "certi" and action == "validate" else None
+        _run_bundle(action, ["-t", environment], root, env, injected)
     if operation != "rollback":
         job = f"etl_{domain.replace('-', '_')}_{unit.replace('-', '_')}"
         arguments = ["-t", environment, job, "--output", "json"]
