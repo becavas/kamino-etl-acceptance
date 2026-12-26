@@ -1,0 +1,101 @@
+# Trazabilidad de escenarios aprobados hacia casos pytest (nodeid relativo a la unidad).
+schema_version = "0.2"
+unit = "enriched_orders"
+
+[[mappings]]
+scenario_id = "nominal-known-and-unknown-customers"
+output_table = "silver.enriched_orders"
+pytest_nodeid = "tests/test_enriched_orders.py::test_scenario[nominal-known-and-unknown-customers]"
+expected_red = true
+requirement = { capability = "enriched-orders", name = "Contrato de orígenes y salida" }
+
+[[mappings]]
+scenario_id = "nominal-customers-without-orders-ignored"
+output_table = "silver.enriched_orders"
+pytest_nodeid = "tests/test_enriched_orders.py::test_scenario[nominal-customers-without-orders-ignored]"
+expected_red = true
+requirement = { capability = "enriched-orders", name = "Copia del pedido sin cambios" }
+
+[[mappings]]
+scenario_id = "edge-customer-key-normalization"
+output_table = "silver.enriched_orders"
+pytest_nodeid = "tests/test_enriched_orders.py::test_scenario[edge-customer-key-normalization]"
+expected_red = true
+requirement = { capability = "enriched-orders", name = "Normalización y descarte de clientes" }
+
+[[mappings]]
+scenario_id = "edge-inactive-customer-known"
+output_table = "silver.enriched_orders"
+pytest_nodeid = "tests/test_enriched_orders.py::test_scenario[edge-inactive-customer-known]"
+expected_red = true
+requirement = { capability = "enriched-orders", name = "Marca de cliente conocido" }
+
+[[mappings]]
+scenario_id = "edge-empty-customers"
+output_table = "silver.enriched_orders"
+pytest_nodeid = "tests/test_enriched_orders.py::test_scenario[edge-empty-customers]"
+expected_red = true
+requirement = { capability = "enriched-orders", name = "Marca de cliente conocido" }
+
+[[mappings]]
+scenario_id = "edge-empty-orders"
+output_table = "silver.enriched_orders"
+pytest_nodeid = "tests/test_enriched_orders.py::test_scenario[edge-empty-orders]"
+expected_red = true
+requirement = { capability = "enriched-orders", name = "Contrato de orígenes y salida" }
+
+[[mappings]]
+scenario_id = "edge-order-values-unchanged"
+output_table = "silver.enriched_orders"
+pytest_nodeid = "tests/test_enriched_orders.py::test_scenario[edge-order-values-unchanged]"
+expected_red = true
+requirement = { capability = "enriched-orders", name = "Copia del pedido sin cambios" }
+
+[[mappings]]
+scenario_id = "duplicates-repeated-customer"
+output_table = "silver.enriched_orders"
+pytest_nodeid = "tests/test_enriched_orders.py::test_scenario[duplicates-repeated-customer]"
+expected_red = true
+requirement = { capability = "enriched-orders", name = "Marca de cliente conocido" }
+
+[[mappings]]
+scenario_id = "duplicates-customer-variants-after-normalization"
+output_table = "silver.enriched_orders"
+pytest_nodeid = "tests/test_enriched_orders.py::test_scenario[duplicates-customer-variants-after-normalization]"
+expected_red = true
+requirement = { capability = "enriched-orders", name = "Marca de cliente conocido" }
+
+[[mappings]]
+scenario_id = "nulls-null-customer-id-discarded"
+output_table = "silver.enriched_orders"
+pytest_nodeid = "tests/test_enriched_orders.py::test_scenario[nulls-null-customer-id-discarded]"
+expected_red = true
+requirement = { capability = "enriched-orders", name = "Normalización y descarte de clientes" }
+
+[[mappings]]
+scenario_id = "nulls-customer-attributes-null-still-known"
+output_table = "silver.enriched_orders"
+pytest_nodeid = "tests/test_enriched_orders.py::test_scenario[nulls-customer-attributes-null-still-known]"
+expected_red = true
+requirement = { capability = "enriched-orders", name = "Marca de cliente conocido" }
+
+[[mappings]]
+scenario_id = "rejection-blank-customer-ids-discarded"
+output_table = "silver.enriched_orders"
+pytest_nodeid = "tests/test_enriched_orders.py::test_scenario[rejection-blank-customer-ids-discarded]"
+expected_red = true
+requirement = { capability = "enriched-orders", name = "Normalización y descarte de clientes" }
+
+[[mappings]]
+scenario_id = "temporal-utc-offsets-preserve-instant"
+output_table = "silver.enriched_orders"
+pytest_nodeid = "tests/test_enriched_orders.py::test_scenario[temporal-utc-offsets-preserve-instant]"
+expected_red = true
+requirement = { capability = "enriched-orders", name = "Marcas temporales en UTC" }
+
+[[mappings]]
+scenario_id = "temporal-utc-customer-timestamp-ignored"
+output_table = "silver.enriched_orders"
+pytest_nodeid = "tests/test_enriched_orders.py::test_scenario[temporal-utc-customer-timestamp-ignored]"
+expected_red = true
+requirement = { capability = "enriched-orders", name = "Marcas temporales en UTC" }
