@@ -1,0 +1,93 @@
+# Trazabilidad de escenarios aprobados hacia casos pytest (nodeid relativo a la unidad).
+schema_version = "0.2"
+unit = "orders"
+
+[[mappings]]
+scenario_id = "nominal-clean-orders"
+output_table = "bronze.orders"
+pytest_nodeid = "tests/test_orders.py::test_scenario[nominal-clean-orders]"
+expected_red = true
+
+[[mappings]]
+scenario_id = "nominal-second-file-new-orders"
+output_table = "bronze.orders"
+pytest_nodeid = "tests/test_orders.py::test_scenario[nominal-second-file-new-orders]"
+expected_red = true
+
+[[mappings]]
+scenario_id = "edge-key-normalization"
+output_table = "bronze.orders"
+pytest_nodeid = "tests/test_orders.py::test_scenario[edge-key-normalization]"
+expected_red = true
+
+[[mappings]]
+scenario_id = "edge-blank-status-unknown"
+output_table = "bronze.orders"
+pytest_nodeid = "tests/test_orders.py::test_scenario[edge-blank-status-unknown]"
+expected_red = true
+
+[[mappings]]
+scenario_id = "edge-amount-bounds"
+output_table = "bronze.orders"
+pytest_nodeid = "tests/test_orders.py::test_scenario[edge-amount-bounds]"
+expected_red = true
+
+[[mappings]]
+scenario_id = "duplicates-latest-version-wins"
+output_table = "bronze.orders"
+pytest_nodeid = "tests/test_orders.py::test_scenario[duplicates-latest-version-wins]"
+expected_red = true
+
+[[mappings]]
+scenario_id = "duplicates-tie-higher-amount"
+output_table = "bronze.orders"
+pytest_nodeid = "tests/test_orders.py::test_scenario[duplicates-tie-higher-amount]"
+expected_red = true
+
+[[mappings]]
+scenario_id = "duplicates-exact-copies"
+output_table = "bronze.orders"
+pytest_nodeid = "tests/test_orders.py::test_scenario[duplicates-exact-copies]"
+expected_red = true
+
+[[mappings]]
+scenario_id = "nulls-missing-keys-rejected"
+output_table = "bronze.orders"
+pytest_nodeid = "tests/test_orders.py::test_scenario[nulls-missing-keys-rejected]"
+expected_red = true
+
+[[mappings]]
+scenario_id = "nulls-status-and-required-values"
+output_table = "bronze.orders"
+pytest_nodeid = "tests/test_orders.py::test_scenario[nulls-status-and-required-values]"
+expected_red = true
+
+[[mappings]]
+scenario_id = "rejection-unparseable-values"
+output_table = "bronze.orders"
+pytest_nodeid = "tests/test_orders.py::test_scenario[rejection-unparseable-values]"
+expected_red = true
+
+[[mappings]]
+scenario_id = "rejection-all-invalid"
+output_table = "bronze.orders"
+pytest_nodeid = "tests/test_orders.py::test_scenario[rejection-all-invalid]"
+expected_red = true
+
+[[mappings]]
+scenario_id = "temporal-utc-offset-conversion"
+output_table = "bronze.orders"
+pytest_nodeid = "tests/test_orders.py::test_scenario[temporal-utc-offset-conversion]"
+expected_red = true
+
+[[mappings]]
+scenario_id = "temporal-utc-ordering-by-instant"
+output_table = "bronze.orders"
+pytest_nodeid = "tests/test_orders.py::test_scenario[temporal-utc-ordering-by-instant]"
+expected_red = true
+
+[[mappings]]
+scenario_id = "temporal-utc-same-instant-tie"
+output_table = "bronze.orders"
+pytest_nodeid = "tests/test_orders.py::test_scenario[temporal-utc-same-instant-tie]"
+expected_red = true
