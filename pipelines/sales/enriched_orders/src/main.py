@@ -110,47 +110,49 @@ ORDER_COLUMNS = (
     ("order_status", "STRING"),
     ("net_amount_usd", "DECIMAL(12,2)"),
 )
-OUTPUT_COLUMNS = (
-    *ORDER_COLUMNS,
-    ("is_known_customer", "BOOLEAN"),
-    ("updated_at", "TIMESTAMP"),
-)
 
 
-def known_customer_ids(customers):
-    """Devuelve los customer_id distintos tras quitar espacios y pasar a mayúsculas (TR-02)."""
+def known_customers(customers):
+    """Agrega los clientes por customer_id normalizado con su marca de actividad (TR-02, TR-07).
+
+    Quita espacios y pasa a mayúsculas, descarta claves nulas o vacías y deja una fila por clave
+    cuya marca es verdadera si algún registro tiene is_active verdadero; nulo cuenta como falso y
+    el updated_at del cliente no interviene.
+    """
     from pyspark.sql import functions as sf
 
     normalized = sf.upper(sf.trim(sf.col("customer_id")))
+    active = sf.coalesce(sf.col("is_active"), sf.lit(False))
     return (
-        customers.select(normalized.alias("known_customer_id"))
+        customers.select(
+            normalized.alias("known_customer_id"), active.alias("known_customer_active")
+        )
         .where(sf.col("known_customer_id").isNotNull() & (sf.col("known_customer_id") != ""))
-        .distinct()
+        .groupBy("known_customer_id")
+        .agg(sf.max("known_customer_active").alias("known_customer_active"))
     )
 
 
 def enrich_orders(orders, customers):
-    """Copia cada pedido sin cambios y marca si su cliente es conocido (TR-01, TR-03)."""
+    """Copia cada pedido y marca si su cliente es conocido y activo (TR-01, TR-03, TR-07).
+
+    El cruce es un left join contra una fila por cliente, así que no multiplica pedidos; las
+    columnas salen en el orden y con los tipos del contrato.
+    """
     from pyspark.sql import functions as sf
 
-    known = known_customer_ids(customers)
+    known = known_customers(customers)
     joined = orders.join(known, orders["customer_id"] == known["known_customer_id"], how="left")
     return joined.select(
         *(sf.col(column).cast(data_type).alias(column) for column, data_type in ORDER_COLUMNS),
-        sf.col("known_customer_id").isNotNull().cast("BOOLEAN").alias("is_known_customer"),
+        sf.col("known_customer_id").isNotNull().alias("is_known_customer"),
         sf.col("updated_at").cast("TIMESTAMP").alias("updated_at"),
+        sf.coalesce(sf.col("known_customer_active"), sf.lit(False)).alias("is_active_customer"),
     )
 
 
-def publish(spark, enriched, target):
-    """Reescribe la salida entera con tipos y nulabilidad explícitos (TR-05)."""
-    fields = ", ".join(f"`{column}` {data_type} NOT NULL" for column, data_type in OUTPUT_COLUMNS)
-    spark.sql(f"CREATE OR REPLACE TABLE {target} ({fields}) USING DELTA")
-    enriched.select(*(column for column, _ in OUTPUT_COLUMNS)).write.insertInto(target)
-
-
 def main():
-    """Publica silver.enriched_orders con una fila por pedido y la marca de cliente conocido."""
+    """Publica silver.enriched_orders entera con una fila por pedido y sus marcas de cliente."""
     from pyspark.sql import SparkSession
 
     arguments = parse_arguments()
@@ -158,7 +160,7 @@ def main():
     spark.conf.set("spark.sql.session.timeZone", "UTC")
     orders = spark.table(source_table(arguments, "orders"))
     customers = spark.table(source_table(arguments, "customers"))
-    publish(spark, enrich_orders(orders, customers), output_table(arguments, TARGET))
+    publish_output(spark, arguments, "silver.enriched_orders", enrich_orders(orders, customers))
 
 
 if __name__ == "__main__":
