@@ -39,6 +39,69 @@ def output_table(arguments, name):
 # <<< factory:names
 
 
+# >>> factory:publication
+# Generado desde package.toml. No editar: se compara byte a byte.
+OUTPUT_SCHEMAS = {
+    "silver.enriched_orders": (
+        ("order_id", "STRING", False),
+        ("customer_id", "STRING", False),
+        ("order_date", "DATE", False),
+        ("order_status", "STRING", False),
+        ("net_amount_usd", "DECIMAL(12,2)", False),
+        ("is_known_customer", "BOOLEAN", False),
+        ("updated_at", "TIMESTAMP", False),
+        ("is_active_customer", "BOOLEAN", False),
+    ),
+}
+
+
+def publish_output(spark, arguments, name, df):
+    """Publica el resultado completo en la salida Delta asignada a esta tarea."""
+    columns = OUTPUT_SCHEMAS[name]
+    types = {column: data_type.lower() for column, data_type, _ in columns}
+    target = output_table(arguments, name)
+    if any(df.schema[column].dataType.simpleString() != kind for column, kind in types.items()):
+        raise ValueError(f"El DataFrame debe tener los tipos del contrato para {name}.")
+    ddl = ", ".join(
+        f"`{column}` {kind}" + ("" if nullable else " NOT NULL")
+        for column, kind, nullable in columns
+    )
+
+    if not spark.catalog.tableExists(target):
+        spark.sql(f"CREATE TABLE {target} ({ddl}) USING DELTA")  # noqa: S608
+        df.select(*types).write.insertInto(target)
+        return
+
+    detail = spark.sql(f"DESCRIBE DETAIL {target}").first()
+    if detail["format"] != "delta":
+        raise ValueError(f"La salida {name} debe ser una tabla Delta.")
+    if detail["partitionColumns"]:
+        raise ValueError(f"La salida {name} tiene particiones: la fábrica no las admite.")
+    current = spark.catalog.listColumns(target)
+    current_schema = {(field.name, field.dataType, field.nullable) for field in current}
+    expected_schema = {(column, types[column], nullable) for column, _, nullable in columns}
+    if current_schema == expected_schema:
+        df.select(*(field.name for field in current)).write.insertInto(target, overwrite=True)
+        return
+
+    previous = spark.sql(f"DESCRIBE HISTORY {target} LIMIT 1").first()["version"]
+    print(f"LG-01 {name}: versión anterior a la migración: {previous}.", flush=True)
+    spark.sql(f"CREATE OR REPLACE TABLE {target} ({ddl}) USING DELTA")  # noqa: S608
+    print(f"LG-01 {name}: se abrió la ventana vacía de migración.", flush=True)
+    try:
+        df.select(*types).write.insertInto(target)
+    except Exception:
+        latest = spark.sql(f"DESCRIBE HISTORY {target} LIMIT 1").first()["version"]
+        if latest == previous + 1:
+            spark.sql(f"RESTORE TABLE {target} TO VERSION AS OF {previous}")
+            print(f"LG-01 {name}: se restauraron los datos y el esquema anteriores.", flush=True)
+        raise
+    print(f"LG-01 {name}: finalizó la ventana vacía de migración.", flush=True)
+
+
+# <<< factory:publication
+
+
 TARGET = "silver.enriched_orders"
 ORDER_COLUMNS = (
     ("order_id", "STRING"),
