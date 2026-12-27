@@ -3,6 +3,8 @@
 # escriben como texto ISO 8601; las marcas temporales esperadas se expresan en UTC.
 # Cada escenario usa valores de order_id y customer_id exclusivos (comparados sin espacios y en mayúsculas).
 # Los customer_id de bronze.orders ya llegan normalizados desde la unidad orders.
+# update-enriched-orders: is_active_customer es verdadero si al menos un cliente coincidente tras
+# TR-02 tiene is_active verdadero, y falso si el cliente falta o solo tiene registros falsos o nulos (TR-07).
 
 schema_version = "0.2"
 unit = "enriched_orders"
@@ -25,8 +27,8 @@ customers = [
 
 [scenarios.expected]
 "silver.enriched_orders" = [
-  { order_id = "EO-1001", customer_id = "CU-101", order_date = "2026-12-01", order_status = "SHIPPED", net_amount_usd = "120.50", is_known_customer = true, updated_at = "2026-12-01T10:00:00Z" },
-  { order_id = "EO-1002", customer_id = "CU-102", order_date = "2026-12-02", order_status = "PENDING", net_amount_usd = "75.00", is_known_customer = false, updated_at = "2026-12-02T11:30:00Z" },
+  { order_id = "EO-1001", customer_id = "CU-101", order_date = "2026-12-01", order_status = "SHIPPED", net_amount_usd = "120.50", is_known_customer = true, updated_at = "2026-12-01T10:00:00Z", is_active_customer = true },
+  { order_id = "EO-1002", customer_id = "CU-102", order_date = "2026-12-02", order_status = "PENDING", net_amount_usd = "75.00", is_known_customer = false, updated_at = "2026-12-02T11:30:00Z", is_active_customer = false },
 ]
 
 [[scenarios]]
@@ -48,8 +50,8 @@ customers = [
 
 [scenarios.expected]
 "silver.enriched_orders" = [
-  { order_id = "EO-1101", customer_id = "CU-111", order_date = "2026-12-03", order_status = "DELIVERED", net_amount_usd = "310.00", is_known_customer = true, updated_at = "2026-12-03T09:00:00Z" },
-  { order_id = "EO-1102", customer_id = "CU-112", order_date = "2026-12-03", order_status = "CONFIRMED", net_amount_usd = "42.75", is_known_customer = true, updated_at = "2026-12-03T16:45:00Z" },
+  { order_id = "EO-1101", customer_id = "CU-111", order_date = "2026-12-03", order_status = "DELIVERED", net_amount_usd = "310.00", is_known_customer = true, updated_at = "2026-12-03T09:00:00Z", is_active_customer = true },
+  { order_id = "EO-1102", customer_id = "CU-112", order_date = "2026-12-03", order_status = "CONFIRMED", net_amount_usd = "42.75", is_known_customer = true, updated_at = "2026-12-03T16:45:00Z", is_active_customer = true },
 ]
 
 [[scenarios]]
@@ -70,8 +72,8 @@ customers = [
 
 [scenarios.expected]
 "silver.enriched_orders" = [
-  { order_id = "EO-2001", customer_id = "CU-201", order_date = "2026-12-04", order_status = "SHIPPED", net_amount_usd = "18.20", is_known_customer = true, updated_at = "2026-12-04T09:15:00Z" },
-  { order_id = "EO-2002", customer_id = "CU-202", order_date = "2026-12-04", order_status = "PENDING", net_amount_usd = "64.00", is_known_customer = true, updated_at = "2026-12-04T14:00:00Z" },
+  { order_id = "EO-2001", customer_id = "CU-201", order_date = "2026-12-04", order_status = "SHIPPED", net_amount_usd = "18.20", is_known_customer = true, updated_at = "2026-12-04T09:15:00Z", is_active_customer = true },
+  { order_id = "EO-2002", customer_id = "CU-202", order_date = "2026-12-04", order_status = "PENDING", net_amount_usd = "64.00", is_known_customer = true, updated_at = "2026-12-04T14:00:00Z", is_active_customer = true },
 ]
 
 [[scenarios]]
@@ -90,7 +92,7 @@ customers = [
 
 [scenarios.expected]
 "silver.enriched_orders" = [
-  { order_id = "EO-2101", customer_id = "CU-211", order_date = "2026-12-05", order_status = "CANCELLED", net_amount_usd = "33.10", is_known_customer = true, updated_at = "2026-12-05T08:00:00Z" },
+  { order_id = "EO-2101", customer_id = "CU-211", order_date = "2026-12-05", order_status = "CANCELLED", net_amount_usd = "33.10", is_known_customer = true, updated_at = "2026-12-05T08:00:00Z", is_active_customer = false },
 ]
 
 [[scenarios]]
@@ -108,8 +110,8 @@ customers = []
 
 [scenarios.expected]
 "silver.enriched_orders" = [
-  { order_id = "EO-2201", customer_id = "CU-221", order_date = "2026-12-06", order_status = "PENDING", net_amount_usd = "50.00", is_known_customer = false, updated_at = "2026-12-06T08:00:00Z" },
-  { order_id = "EO-2202", customer_id = "CU-222", order_date = "2026-12-06", order_status = "SHIPPED", net_amount_usd = "55.00", is_known_customer = false, updated_at = "2026-12-06T12:00:00Z" },
+  { order_id = "EO-2201", customer_id = "CU-221", order_date = "2026-12-06", order_status = "PENDING", net_amount_usd = "50.00", is_known_customer = false, updated_at = "2026-12-06T08:00:00Z", is_active_customer = false },
+  { order_id = "EO-2202", customer_id = "CU-222", order_date = "2026-12-06", order_status = "SHIPPED", net_amount_usd = "55.00", is_known_customer = false, updated_at = "2026-12-06T12:00:00Z", is_active_customer = false },
 ]
 
 [[scenarios]]
@@ -144,8 +146,8 @@ customers = [
 
 [scenarios.expected]
 "silver.enriched_orders" = [
-  { order_id = "EO-2401", customer_id = "CU-241", order_date = "2026-01-01", order_status = "CANCELLED", net_amount_usd = "0.00", is_known_customer = true, updated_at = "2026-01-01T00:00:00Z" },
-  { order_id = "EO-2402", customer_id = "CU-242", order_date = "2026-12-31", order_status = "UNKNOWN", net_amount_usd = "9999999999.99", is_known_customer = false, updated_at = "2026-12-31T23:59:59Z" },
+  { order_id = "EO-2401", customer_id = "CU-241", order_date = "2026-01-01", order_status = "CANCELLED", net_amount_usd = "0.00", is_known_customer = true, updated_at = "2026-01-01T00:00:00Z", is_active_customer = true },
+  { order_id = "EO-2402", customer_id = "CU-242", order_date = "2026-12-31", order_status = "UNKNOWN", net_amount_usd = "9999999999.99", is_known_customer = false, updated_at = "2026-12-31T23:59:59Z", is_active_customer = false },
 ]
 
 [[scenarios]]
@@ -165,7 +167,7 @@ customers = [
 
 [scenarios.expected]
 "silver.enriched_orders" = [
-  { order_id = "EO-3001", customer_id = "CU-301", order_date = "2026-12-07", order_status = "SHIPPED", net_amount_usd = "80.00", is_known_customer = true, updated_at = "2026-12-07T10:00:00Z" },
+  { order_id = "EO-3001", customer_id = "CU-301", order_date = "2026-12-07", order_status = "SHIPPED", net_amount_usd = "80.00", is_known_customer = true, updated_at = "2026-12-07T10:00:00Z", is_active_customer = true },
 ]
 
 [[scenarios]]
@@ -187,8 +189,8 @@ customers = [
 
 [scenarios.expected]
 "silver.enriched_orders" = [
-  { order_id = "EO-3101", customer_id = "CU-311", order_date = "2026-12-08", order_status = "PENDING", net_amount_usd = "95.00", is_known_customer = true, updated_at = "2026-12-08T09:00:00Z" },
-  { order_id = "EO-3102", customer_id = "CU-311", order_date = "2026-12-08", order_status = "CONFIRMED", net_amount_usd = "12.40", is_known_customer = true, updated_at = "2026-12-08T09:30:00Z" },
+  { order_id = "EO-3101", customer_id = "CU-311", order_date = "2026-12-08", order_status = "PENDING", net_amount_usd = "95.00", is_known_customer = true, updated_at = "2026-12-08T09:00:00Z", is_active_customer = true },
+  { order_id = "EO-3102", customer_id = "CU-311", order_date = "2026-12-08", order_status = "CONFIRMED", net_amount_usd = "12.40", is_known_customer = true, updated_at = "2026-12-08T09:30:00Z", is_active_customer = true },
 ]
 
 [[scenarios]]
@@ -207,7 +209,7 @@ customers = [
 
 [scenarios.expected]
 "silver.enriched_orders" = [
-  { order_id = "EO-4001", customer_id = "CU-401", order_date = "2026-12-09", order_status = "PENDING", net_amount_usd = "21.00", is_known_customer = false, updated_at = "2026-12-09T07:00:00Z" },
+  { order_id = "EO-4001", customer_id = "CU-401", order_date = "2026-12-09", order_status = "PENDING", net_amount_usd = "21.00", is_known_customer = false, updated_at = "2026-12-09T07:00:00Z", is_active_customer = false },
 ]
 
 [[scenarios]]
@@ -226,7 +228,7 @@ customers = [
 
 [scenarios.expected]
 "silver.enriched_orders" = [
-  { order_id = "EO-4101", customer_id = "CU-411", order_date = "2026-12-09", order_status = "SHIPPED", net_amount_usd = "22.00", is_known_customer = true, updated_at = "2026-12-09T08:00:00Z" },
+  { order_id = "EO-4101", customer_id = "CU-411", order_date = "2026-12-09", order_status = "SHIPPED", net_amount_usd = "22.00", is_known_customer = true, updated_at = "2026-12-09T08:00:00Z", is_active_customer = false },
 ]
 
 [[scenarios]]
@@ -248,8 +250,8 @@ customers = [
 
 [scenarios.expected]
 "silver.enriched_orders" = [
-  { order_id = "EO-5001", customer_id = "CU-501", order_date = "2026-12-10", order_status = "PENDING", net_amount_usd = "30.00", is_known_customer = false, updated_at = "2026-12-10T10:00:00Z" },
-  { order_id = "EO-5002", customer_id = "CU-502", order_date = "2026-12-10", order_status = "SHIPPED", net_amount_usd = "31.00", is_known_customer = true, updated_at = "2026-12-10T10:05:00Z" },
+  { order_id = "EO-5001", customer_id = "CU-501", order_date = "2026-12-10", order_status = "PENDING", net_amount_usd = "30.00", is_known_customer = false, updated_at = "2026-12-10T10:00:00Z", is_active_customer = false },
+  { order_id = "EO-5002", customer_id = "CU-502", order_date = "2026-12-10", order_status = "SHIPPED", net_amount_usd = "31.00", is_known_customer = true, updated_at = "2026-12-10T10:05:00Z", is_active_customer = true },
 ]
 
 [[scenarios]]
@@ -269,8 +271,8 @@ customers = [
 
 [scenarios.expected]
 "silver.enriched_orders" = [
-  { order_id = "EO-6001", customer_id = "CU-601", order_date = "2026-12-12", order_status = "SHIPPED", net_amount_usd = "70.00", is_known_customer = true, updated_at = "2026-12-12T13:30:00Z" },
-  { order_id = "EO-6002", customer_id = "CU-602", order_date = "2026-12-13", order_status = "PENDING", net_amount_usd = "71.00", is_known_customer = false, updated_at = "2026-12-12T23:15:00Z" },
+  { order_id = "EO-6001", customer_id = "CU-601", order_date = "2026-12-12", order_status = "SHIPPED", net_amount_usd = "70.00", is_known_customer = true, updated_at = "2026-12-12T13:30:00Z", is_active_customer = true },
+  { order_id = "EO-6002", customer_id = "CU-602", order_date = "2026-12-13", order_status = "PENDING", net_amount_usd = "71.00", is_known_customer = false, updated_at = "2026-12-12T23:15:00Z", is_active_customer = false },
 ]
 
 [[scenarios]]
@@ -289,5 +291,145 @@ customers = [
 
 [scenarios.expected]
 "silver.enriched_orders" = [
-  { order_id = "EO-6101", customer_id = "CU-611", order_date = "2026-12-14", order_status = "CONFIRMED", net_amount_usd = "100.00", is_known_customer = true, updated_at = "2026-12-15T01:30:00Z" },
+  { order_id = "EO-6101", customer_id = "CU-611", order_date = "2026-12-14", order_status = "CONFIRMED", net_amount_usd = "100.00", is_known_customer = true, updated_at = "2026-12-15T01:30:00Z", is_active_customer = true },
+]
+
+[[scenarios]]
+id = "nominal-active-inactive-and-missing-customers"
+category = "nominal"
+description = "Un pedido de cliente activo sale con is_active_customer verdadero; uno de cliente inactivo y otro de cliente ausente, con falso."
+acceptance_batch = 1
+
+[scenarios.inputs]
+orders = [
+  { order_id = "EO-7001", customer_id = "CU-701", order_date = "2026-12-15", order_status = "SHIPPED", net_amount_usd = "45.00", updated_at = "2026-12-15T10:00:00Z" },
+  { order_id = "EO-7002", customer_id = "CU-702", order_date = "2026-12-15", order_status = "PENDING", net_amount_usd = "46.00", updated_at = "2026-12-15T11:00:00Z" },
+  { order_id = "EO-7003", customer_id = "CU-703", order_date = "2026-12-15", order_status = "CONFIRMED", net_amount_usd = "47.00", updated_at = "2026-12-15T12:00:00Z" },
+]
+customers = [
+  { customer_id = "CU-701", customer_name = "Cliente Activo", customer_segment = "RETAIL", country_code = "ES", is_active = true, updated_at = "2026-12-01T09:00:00Z" },
+  { customer_id = "CU-702", customer_name = "Cliente Baja", customer_segment = "RETAIL", country_code = "MX", is_active = false, updated_at = "2026-12-01T09:30:00Z" },
+]
+
+[scenarios.expected]
+"silver.enriched_orders" = [
+  { order_id = "EO-7001", customer_id = "CU-701", order_date = "2026-12-15", order_status = "SHIPPED", net_amount_usd = "45.00", is_known_customer = true, updated_at = "2026-12-15T10:00:00Z", is_active_customer = true },
+  { order_id = "EO-7002", customer_id = "CU-702", order_date = "2026-12-15", order_status = "PENDING", net_amount_usd = "46.00", is_known_customer = true, updated_at = "2026-12-15T11:00:00Z", is_active_customer = false },
+  { order_id = "EO-7003", customer_id = "CU-703", order_date = "2026-12-15", order_status = "CONFIRMED", net_amount_usd = "47.00", is_known_customer = false, updated_at = "2026-12-15T12:00:00Z", is_active_customer = false },
+]
+
+[[scenarios]]
+id = "edge-active-flag-only-on-normalized-variant"
+category = "edge"
+description = "El único registro activo del cliente tiene espacios y minúsculas y se reconoce tras TR-02; un customer_id que solo comparte prefijo no cuenta."
+acceptance_batch = 1
+
+[scenarios.inputs]
+orders = [
+  { order_id = "EO-7301", customer_id = "CU-731", order_date = "2026-12-16", order_status = "SHIPPED", net_amount_usd = "58.00", updated_at = "2026-12-16T09:00:00Z" },
+  { order_id = "EO-7302", customer_id = "CU-732", order_date = "2026-12-16", order_status = "PENDING", net_amount_usd = "59.00", updated_at = "2026-12-16T09:30:00Z" },
+]
+customers = [
+  { customer_id = "CU-731", customer_name = "Cliente Normalizado", customer_segment = "RETAIL", country_code = "ES", is_active = false, updated_at = "2026-12-02T08:00:00Z" },
+  { customer_id = "  cu-731  ", customer_name = "Cliente Normalizado", customer_segment = "RETAIL", country_code = "ES", is_active = true, updated_at = "2026-12-03T08:00:00Z" },
+  { customer_id = "CU-732", customer_name = "Cliente Prefijo", customer_segment = "WHOLESALE", country_code = "AR", is_active = false, updated_at = "2026-12-02T08:30:00Z" },
+  { customer_id = "CU-7320", customer_name = "Cliente Otro Codigo", customer_segment = "WHOLESALE", country_code = "AR", is_active = true, updated_at = "2026-12-02T08:45:00Z" },
+]
+
+[scenarios.expected]
+"silver.enriched_orders" = [
+  { order_id = "EO-7301", customer_id = "CU-731", order_date = "2026-12-16", order_status = "SHIPPED", net_amount_usd = "58.00", is_known_customer = true, updated_at = "2026-12-16T09:00:00Z", is_active_customer = true },
+  { order_id = "EO-7302", customer_id = "CU-732", order_date = "2026-12-16", order_status = "PENDING", net_amount_usd = "59.00", is_known_customer = true, updated_at = "2026-12-16T09:30:00Z", is_active_customer = false },
+]
+
+[[scenarios]]
+id = "duplicates-contradictory-active-states"
+category = "duplicates"
+description = "Registros repetidos con estados contradictorios producen una sola fila por pedido: verdadero si alguno está activo, falso si solo hay falsos o nulos."
+acceptance_batch = 1
+
+[scenarios.inputs]
+orders = [
+  { order_id = "EO-7101", customer_id = "CU-711", order_date = "2026-12-17", order_status = "CONFIRMED", net_amount_usd = "61.00", updated_at = "2026-12-17T10:00:00Z" },
+  { order_id = "EO-7102", customer_id = "CU-712", order_date = "2026-12-17", order_status = "SHIPPED", net_amount_usd = "62.00", updated_at = "2026-12-17T10:30:00Z" },
+  { order_id = "EO-7103", customer_id = "CU-712", order_date = "2026-12-17", order_status = "DELIVERED", net_amount_usd = "63.00", updated_at = "2026-12-17T11:00:00Z" },
+]
+customers = [
+  { customer_id = "CU-711", customer_name = "Cliente Contradictorio", customer_segment = "RETAIL", country_code = "CL", is_active = false, updated_at = "2026-12-04T08:00:00Z" },
+  { customer_id = " cu-711 ", customer_name = "Cliente Contradictorio", customer_segment = "RETAIL", country_code = "CL", updated_at = "2026-12-05T08:00:00Z" },
+  { customer_id = "CU-712", customer_name = "Cliente Mixto", customer_segment = "RETAIL", country_code = "PE", is_active = false, updated_at = "2026-12-04T09:00:00Z" },
+  { customer_id = "cu-712", customer_name = "Cliente Mixto", customer_segment = "RETAIL", country_code = "PE", is_active = true, updated_at = "2026-12-05T09:00:00Z" },
+  { customer_id = "CU-712 ", customer_name = "Cliente Mixto", customer_segment = "RETAIL", country_code = "PE", updated_at = "2026-12-06T09:00:00Z" },
+  { customer_id = "CU-712", customer_name = "Cliente Mixto", customer_segment = "RETAIL", country_code = "PE", is_active = true, updated_at = "2026-12-05T09:00:00Z" },
+]
+
+[scenarios.expected]
+"silver.enriched_orders" = [
+  { order_id = "EO-7101", customer_id = "CU-711", order_date = "2026-12-17", order_status = "CONFIRMED", net_amount_usd = "61.00", is_known_customer = true, updated_at = "2026-12-17T10:00:00Z", is_active_customer = false },
+  { order_id = "EO-7102", customer_id = "CU-712", order_date = "2026-12-17", order_status = "SHIPPED", net_amount_usd = "62.00", is_known_customer = true, updated_at = "2026-12-17T10:30:00Z", is_active_customer = true },
+  { order_id = "EO-7103", customer_id = "CU-712", order_date = "2026-12-17", order_status = "DELIVERED", net_amount_usd = "63.00", is_known_customer = true, updated_at = "2026-12-17T11:00:00Z", is_active_customer = true },
+]
+
+[[scenarios]]
+id = "nulls-active-flag-null-or-false-only"
+category = "nulls"
+description = "Un cliente cuyos registros tienen is_active nulo, o nulo y falso, se reconoce pero sale con is_active_customer falso, nunca nulo."
+acceptance_batch = 1
+
+[scenarios.inputs]
+orders = [
+  { order_id = "EO-7201", customer_id = "CU-721", order_date = "2026-12-18", order_status = "PENDING", net_amount_usd = "66.00", updated_at = "2026-12-18T08:00:00Z" },
+  { order_id = "EO-7202", customer_id = "CU-722", order_date = "2026-12-18", order_status = "SHIPPED", net_amount_usd = "67.00", updated_at = "2026-12-18T08:30:00Z" },
+]
+customers = [
+  { customer_id = "CU-721", customer_name = "Cliente Sin Estado", customer_segment = "RETAIL", country_code = "ES" },
+  { customer_id = "cu-721" },
+  { customer_id = "CU-722", customer_name = "Cliente Nulo Y Falso", customer_segment = "RETAIL", country_code = "UY", updated_at = "2026-12-06T10:00:00Z" },
+  { customer_id = "CU-722", customer_name = "Cliente Nulo Y Falso", customer_segment = "RETAIL", country_code = "UY", is_active = false, updated_at = "2026-12-07T10:00:00Z" },
+]
+
+[scenarios.expected]
+"silver.enriched_orders" = [
+  { order_id = "EO-7201", customer_id = "CU-721", order_date = "2026-12-18", order_status = "PENDING", net_amount_usd = "66.00", is_known_customer = true, updated_at = "2026-12-18T08:00:00Z", is_active_customer = false },
+  { order_id = "EO-7202", customer_id = "CU-722", order_date = "2026-12-18", order_status = "SHIPPED", net_amount_usd = "67.00", is_known_customer = true, updated_at = "2026-12-18T08:30:00Z", is_active_customer = false },
+]
+
+[[scenarios]]
+id = "rejection-discarded-active-record-not-counted"
+category = "rejection"
+description = "Un registro activo sin customer_id se descarta por TR-02 y no activa el pedido; el pedido sigue conocido por su registro inactivo."
+acceptance_batch = 1
+
+[scenarios.inputs]
+orders = [
+  { order_id = "EO-7401", customer_id = "CU-741", order_date = "2026-12-19", order_status = "CONFIRMED", net_amount_usd = "72.00", updated_at = "2026-12-19T09:00:00Z" },
+]
+customers = [
+  { customer_id = "CU-741", customer_name = "Cliente Inactivo Valido", customer_segment = "RETAIL", country_code = "CO", is_active = false, updated_at = "2026-12-08T09:00:00Z" },
+  { customer_name = "Cliente Inactivo Valido", customer_segment = "RETAIL", country_code = "CO", is_active = true, updated_at = "2026-12-09T09:00:00Z" },
+]
+
+[scenarios.expected]
+"silver.enriched_orders" = [
+  { order_id = "EO-7401", customer_id = "CU-741", order_date = "2026-12-19", order_status = "CONFIRMED", net_amount_usd = "72.00", is_known_customer = true, updated_at = "2026-12-19T09:00:00Z", is_active_customer = false },
+]
+
+[[scenarios]]
+id = "temporal-utc-active-flag-ignores-customer-recency"
+category = "temporal_utc"
+description = "Un registro activo antiguo basta aunque exista uno inactivo posterior; el updated_at del pedido cruza la medianoche UTC y order_date no cambia."
+acceptance_batch = 1
+
+[scenarios.inputs]
+orders = [
+  { order_id = "EO-7501", customer_id = "CU-751", order_date = "2026-12-25", order_status = "SHIPPED", net_amount_usd = "88.00", updated_at = "2026-12-25T23:30:00-05:00" },
+]
+customers = [
+  { customer_id = "CU-751", customer_name = "Cliente Historico", customer_segment = "RETAIL", country_code = "CO", is_active = true, updated_at = "2026-11-01T00:00:00Z" },
+  { customer_id = "CU-751", customer_name = "Cliente Historico", customer_segment = "RETAIL", country_code = "CO", is_active = false, updated_at = "2026-12-26T23:30:00-05:00" },
+]
+
+[scenarios.expected]
+"silver.enriched_orders" = [
+  { order_id = "EO-7501", customer_id = "CU-751", order_date = "2026-12-25", order_status = "SHIPPED", net_amount_usd = "88.00", is_known_customer = true, updated_at = "2026-12-26T04:30:00Z", is_active_customer = true },
 ]
