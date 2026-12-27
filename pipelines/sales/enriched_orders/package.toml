@@ -121,6 +121,11 @@ name = "updated_at"
 data_type = "TIMESTAMP"
 nullable = false
 
+[[outputs.columns]]
+name = "is_active_customer"
+data_type = "BOOLEAN"
+nullable = false
+
 [[tasks]]
 task_key = "transform_enriched_orders"
 entrypoint = "src/main.py"
