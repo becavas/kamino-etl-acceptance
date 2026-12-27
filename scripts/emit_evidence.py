@@ -164,6 +164,7 @@ FAILURE_CAUSES = {
     ),
     "agent_failed": ("El agente no terminó su trabajo; revisar el run.",),
     "ci_config_changed": ("La PR modifica la configuración protegida del CI.",),
+    "ci_merge_base_unavailable": ("No se pudo comparar la PR desde una base común única.",),
     "commit_mismatch": (
         "El commit no coincide con el aprobado.",
         "El checkout no coincide con el despacho.",
@@ -321,7 +322,6 @@ FAILURE_CAUSES = {
         "El formateo modificó archivos fuera de la mutación.",
         "Miembro de archivo ilegible.",
         "No se permiten enlaces simbólicos.",
-        "No se puede resolver la base común de la PR.",
         "No se pudo comparar el árbol preparado.",
         "No se pudo inspeccionar archivos sin seguimiento.",
         "No se pudo resolver un árbol preparado.",
