@@ -9,19 +9,13 @@ from pathlib import Path
 from emit_evidence import (
     ToolError,
     cli_entry,
+    is_cache,
     run_command,
     safe_path,
     unit_path,
     utc_now,
     write_json,
 )
-
-CACHE_DIRS = {"__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache", ".uv_cache"}
-
-
-def is_cache(path):
-    """Reconoce únicamente cachés de las herramientas locales."""
-    return bool(CACHE_DIRS.intersection(Path(path).parts)) or path.endswith(".pyc")
 
 
 def changed_paths(root, base, head=None):

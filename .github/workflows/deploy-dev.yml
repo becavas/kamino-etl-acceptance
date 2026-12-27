@@ -102,7 +102,9 @@ jobs:
         run: |
           mkdir -p artifacts
           jq --null-input --arg stage dev '
-            {schema_version: "0.1", correlation_key: env.CORRELATION_KEY, stage: $stage, status: "failed"}
+            {schema_version: "0.2", run_id: (env.GITHUB_RUN_ID | tonumber),
+             run_attempt: (env.GITHUB_RUN_ATTEMPT | tonumber),
+             correlation_key: env.CORRELATION_KEY, stage: $stage, status: "failed"}
             + {error_code: "environment_setup_failed", diagnosis: "La preparación del entorno no terminó; revisar el run.", failed_operation: "environment_setup"}
             + {commit_sha: env.EXPECTED_SHA, generated_at: (now | floor | todate), test_results: [], data_verifications: []}
           ' > artifacts/factory-evidence-dev.json
@@ -110,7 +112,7 @@ jobs:
         if: always() && steps.preparation.outcome == 'success'
         env:
           JOB_STATUS: ${{ job.status }}
-        run: uv run --frozen python scripts/emit_evidence.py --stage dev --correlation-key "$CORRELATION_KEY" --commit-sha "$EXPECTED_SHA" --job-status "$JOB_STATUS" --fragment-dir artifacts --output artifacts/factory-evidence-dev.json
+        run: uv run --frozen python scripts/emit_evidence.py --stage dev --deployed-unit "$ETL_DOMAIN" "$ETL_UNIT" --correlation-key "$CORRELATION_KEY" --commit-sha "$EXPECTED_SHA" --job-status "$JOB_STATUS" --fragment-dir artifacts --output artifacts/factory-evidence-dev.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
@@ -411,6 +413,8 @@ jobs:
     permissions:
       contents: read
     env:
+      ETL_DOMAIN: ${{ inputs.domain }}
+      ETL_UNIT: ${{ inputs.etl_unit }}
       EXPECTED_SHA: ${{ inputs.expected_commit_sha }}
       CORRELATION_KEY: ${{ inputs.correlation_key }}
     steps:
@@ -449,14 +453,16 @@ jobs:
             && (needs.load_1.outputs.batch_count == '1'
             || (needs.load_2.result == 'success' && needs.run_2.result == 'success'))
             && 'success' || 'failure' }}
-        run: uv run --frozen python scripts/emit_evidence.py --stage dev --correlation-key "$CORRELATION_KEY" --commit-sha "$EXPECTED_SHA" --job-status "$JOB_STATUS" --require-dataset --fragment-dir artifacts --output artifacts/factory-evidence-dev.json
+        run: uv run --frozen python scripts/emit_evidence.py --stage dev --deployed-unit "$ETL_DOMAIN" "$ETL_UNIT" --correlation-key "$CORRELATION_KEY" --commit-sha "$EXPECTED_SHA" --job-status "$JOB_STATUS" --require-dataset --fragment-dir artifacts --output artifacts/factory-evidence-dev.json
       # Sin preparación no hay uv: jq viene instalado en el runner.
       - name: Emitir evidencia mínima
         if: always() && steps.preparation.outcome != 'success'
         run: |
           mkdir -p artifacts
           jq --null-input --arg stage dev '
-            {schema_version: "0.1", correlation_key: env.CORRELATION_KEY, stage: $stage, status: "failed"}
+            {schema_version: "0.2", run_id: (env.GITHUB_RUN_ID | tonumber),
+             run_attempt: (env.GITHUB_RUN_ATTEMPT | tonumber),
+             correlation_key: env.CORRELATION_KEY, stage: $stage, status: "failed"}
             + {error_code: "environment_setup_failed", diagnosis: "La preparación del entorno no terminó; revisar el run.", failed_operation: "environment_setup"}
             + {commit_sha: env.EXPECTED_SHA, generated_at: (now | floor | todate), test_results: [], data_verifications: []}
           ' > artifacts/factory-evidence-dev.json

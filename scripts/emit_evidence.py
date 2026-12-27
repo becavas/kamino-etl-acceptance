@@ -2,13 +2,16 @@
 
 import argparse
 import copy
+import hashlib
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import tomllib
 import xml.etree.ElementTree as ET
+from collections import defaultdict
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -139,6 +142,7 @@ FAILED_OPERATIONS = {
     "data_verification",
     "databricks_bundle_deploy",
     "databricks_job_run",
+    "decision_capture",
     "dataset_load",
     "discriminant_red",
     "environment_setup",
@@ -173,6 +177,10 @@ FAILURE_CAUSES = {
         "El producto no deriva del SHA esperado.",
         "HEAD o el árbol de trabajo difieren del commit aprobado.",
         "Los contratos aprobados no forman parte del commit esperado.",
+        "El SHA desplegado no es válido.",
+        "No se pudo resolver la unidad desplegada.",
+        "No se pudo leer la unidad desplegada.",
+        "El commit desplegado no contiene la unidad.",
     ),
     "data_mismatch": ("Los datos no coinciden con el resultado esperado.",),
     "data_precondition_failed": (
@@ -285,6 +293,7 @@ FAILURE_CAUSES = {
         "El envolvente ratificado no tiene los cuatro campos.",
         "El esqueleto 0.1 requiere el modelo granular.",
         "El estado y el código de error no son coherentes.",
+        "El entorno debe indicar GITHUB_RUN_ID y GITHUB_RUN_ATTEMPT como enteros positivos.",
         "El expediente solo admite contratos 0.2.",
         "El include del bundle debe ser una lista.",
         "El lector debe identificarse mediante un alias lógico.",
@@ -315,6 +324,7 @@ FAILURE_CAUSES = {
         "El diff contiene archivos fuera del carril.",
         "El requerimiento debe estar fuera del árbol ETL.",
         "El árbol contiene un archivo no regular.",
+        "La unidad desplegada contiene una entrada no regular.",
         "El índice contiene bits que ocultan cambios.",
         "La instantánea contiene rutas prohibidas.",
         "La ruta sale del árbol autorizado.",
@@ -396,6 +406,9 @@ FAILURE_CAUSES = {
         "Falló la colección de pytest.",
     ),
     "unsupported_comparator": ("El comparador MAP está diferido a INC-2.",),
+    "evidence_too_large": ("La evidencia excede el límite de 1 MiB.",),
+    "decision_secret_detected": ("La captura contiene un secreto reconocible.",),
+    "decision_identity_mismatch": ("La captura suplanta el despacho o intento.",),
     "verification_blocked": (
         "La verificación del papel no llegó a ejecutarse.",
         "La verificación del papel se interrumpió por un error inesperado.",
@@ -647,9 +660,18 @@ def failure_message(case):
     return public_text({"message": text})["message"]
 
 
+def read_regular(path, limit):
+    """Limita la lectura de archivos producidos por procesos evaluados."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as source:
+        if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+            raise OSError("Se esperaba un archivo regular.")
+        return source.read(limit + 1)
+
+
 def read_junit(path):
     """Lee XML acotado, sin DTD ni entidades declaradas por el productor."""
-    content = Path(path).read_bytes()
+    content = read_regular(path, 16 * 1024 * 1024)
     if (
         len(content) > 16 * 1024 * 1024
         or b"<!DOCTYPE" in content.upper()
@@ -662,6 +684,195 @@ def read_junit(path):
         return list(parser.close().iter("testcase"))
     except ET.ParseError as error:
         raise ToolError("test_environment_error", "El informe JUnit no es XML válido.") from error
+
+
+def pytest_collection_finish(session):
+    """Guarda la colección seleccionada en el mismo proceso que escribe JUnit."""
+    target = os.environ.get("FACTORY_PYTEST_COLLECTION")
+    if target:
+        write_json(target, [item.nodeid for item in session.items[:10000]])
+
+
+def collection_capture_env(env, collection):
+    """Habilita el plugin de captura del productor en el proceso de prueba."""
+    paths = [str(Path(__file__).resolve().parent), env.get("PYTHONPATH", "")]
+    return env | {
+        "FACTORY_PYTEST_COLLECTION": str(collection),
+        "PYTHONPATH": os.pathsep.join(paths),
+    }
+
+
+def junit_identity(nodeid):
+    """Convierte un nodeid coleccionado a la pareja de nombres de xunit2."""
+    selector, bracket, parameter = nodeid.partition("[")
+    file, *classes, name = selector.split("::")
+    return ".".join([file.removesuffix(".py").replace("/", "."), *classes]), (
+        name + bracket + parameter
+    )
+
+
+def read_pytest_collection(path):
+    """Devuelve la colección disponible y omite manifiestos ausentes o inutilizables."""
+    try:
+        limit = 2 * 1024 * 1024
+        content = read_regular(path, limit)
+        if len(content) > limit:
+            return None
+        nodeids = parse_json(content.decode("utf-8"))
+        if (
+            isinstance(nodeids, list)
+            and len(nodeids) < 10000
+            and all(isinstance(item, str) and "::" in item for item in nodeids)
+        ):
+            return nodeids
+    except (*CONTROLLED_ERRORS, RecursionError):
+        pass
+    return None
+
+
+CACHE_DIRS = {"__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache", ".uv_cache"}
+
+
+def is_cache(path):
+    """Reconoce únicamente cachés de las herramientas locales."""
+    return bool(CACHE_DIRS.intersection(Path(path).parts)) or path.endswith(".pyc")
+
+
+def fingerprint(files):
+    """Calcula la huella del manifiesto ordenado de rutas y cuerpos versionables."""
+    manifest = "".join(
+        f"{hashlib.sha256(files[name]).hexdigest()}  {name}\n"
+        for name in sorted(files, key=lambda path: path.encode("utf-8"))
+    )
+    return hashlib.sha256(manifest.encode("utf-8")).hexdigest()
+
+
+def committed_unit_fingerprint(root, commit, prefix):
+    """Usa los blobs versionados del SHA desplegado, con la misma huella del arnés."""
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise ToolError("commit_mismatch", "El SHA desplegado no es válido.")
+    listing = run_command(
+        ["git", "--literal-pathspecs", "ls-tree", "-r", "-z", commit, "--", prefix], root
+    )
+    if listing.returncode:
+        raise ToolError("commit_mismatch", "No se pudo resolver la unidad desplegada.")
+    files = {}
+    for entry in listing.stdout.rstrip("\x00").split("\x00") if listing.stdout else ():
+        meta, path = entry.split("\t", 1)
+        mode, kind, oid = meta.split()
+        if is_cache(path):
+            continue
+        if kind != "blob" or mode not in {"100644", "100755"}:
+            raise ToolError(
+                "lane_violation", "La unidad desplegada contiene una entrada no regular."
+            )
+        blob = subprocess.run(  # noqa: S603
+            ["git", "cat-file", "blob", oid],  # noqa: S607
+            cwd=root,
+            capture_output=True,
+            check=False,
+            timeout=15,
+        )
+        if blob.returncode:
+            raise ToolError("commit_mismatch", "No se pudo leer la unidad desplegada.")
+        files[path] = blob.stdout
+    if not files:
+        raise ToolError("commit_mismatch", "El commit desplegado no contiene la unidad.")
+    return fingerprint(files)
+
+
+def test_suite_fingerprint(root, prefix):
+    """Calcula la huella compartida con el paquete de pruebas congeladas."""
+    directory = safe_path(root, f"{prefix}/tests")
+    paths = [safe_path(root, f"{prefix}/scenario-map.toml")]
+    for file in directory.rglob("*"):
+        if "__pycache__" in file.relative_to(directory).parts or file.suffix == ".pyc":
+            continue
+        safe_path(root, file.relative_to(root).as_posix())
+        if file.is_file():
+            paths.append(file)
+    return fingerprint({file.relative_to(root).as_posix(): file.read_bytes() for file in paths})
+
+
+def _public_case_label(label):
+    if not label or len(label) > 512 or any(ord(char) < 32 for char in label):
+        return None
+    try:
+        sanitize(label)
+        label.encode("utf-8")
+    except (ToolError, UnicodeError):
+        return None
+    return label
+
+
+def _pytest_case_outcome(case):
+    for tag, outcome in (("error", "error"), ("failure", "failed"), ("skipped", "skipped")):
+        if case.find(tag) is not None:
+            return outcome
+    return "passed"
+
+
+def junit_test_cases(cases, collected, mapping, suite_sha256=None):
+    """Concilia nombres JUnit, colección y reglas declaradas para esta fila pytest."""
+    identities = defaultdict(set)
+    for nodeid in collected or []:
+        identities[junit_identity(nodeid)].add(nodeid)
+    rules = defaultdict(set)
+    for item in mapping.get("mappings", []):
+        for rule in item.get("rule_ids", []):
+            if _public_case_label(rule) and len(rule) <= 100:
+                rules[item["pytest_nodeid"]].add(rule)
+    observed, results = set(), []
+    budget = 96 * 1024
+    truncated = False
+    for case in cases:
+        identity = (case.get("classname", ""), case.get("name", "caso"))
+        candidates = identities[identity]
+        exact = len(candidates) == 1
+        label = next(iter(candidates)) if exact else "::".join(identity)
+        if exact:
+            observed.add(label)
+        outcome = _pytest_case_outcome(case)
+        message = None
+        if not exact:
+            message = "Identificador abreviado de JUnit."
+        elif outcome == "skipped":
+            message = "Pytest registró el caso como omitido."
+        elif outcome in {"failed", "error"}:
+            message = failure_message(case)
+        row = {
+            "nodeid": _public_case_label(label) or "[identificador omitido]",
+            "outcome": outcome,
+            "rule_ids": sorted(rules[label])[:32] if exact else [],
+            "message": message,
+        }
+        if row["nodeid"] == "[identificador omitido]":
+            row["message"] = "Identificador omitido por saneamiento."
+        size = len(json.dumps(row, ensure_ascii=False).encode("utf-8")) + 128
+        if len(results) >= 300 or size > budget:
+            truncated = True
+        else:
+            results.append(row)
+            budget -= size
+    missing = sorted(set(collected or []) - observed)
+    not_run = []
+    for nodeid in missing:
+        label = _public_case_label(nodeid)
+        if label is None or len(not_run) >= 300 or len(label.encode("utf-8")) + 32 > budget:
+            truncated = True
+            continue
+        not_run.append(label)
+        budget -= len(label.encode("utf-8")) + 32
+    capture = {
+        "reported_count": len(cases),
+        "collection_complete": collected is not None,
+        "not_run_count": len(missing),
+        "not_run": not_run,
+        "truncated": truncated,
+    }
+    if suite_sha256 is not None:
+        capture["suite_sha256"] = suite_sha256
+    return {"test_cases": results, "test_case_capture": capture}
 
 
 def safe_path(root, relative):
@@ -708,7 +919,29 @@ def run_command(command, cwd, env=None, timeout=None):
 def write_json(path, value):
     """Escribe un resultado JSON legible."""
     Path(path).parent.mkdir(parents=True, exist_ok=True)
-    Path(path).write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    Path(path).write_bytes(_json_bytes(value))
+
+
+def _json_bytes(value):
+    return (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+
+
+def _fit_evidence(value):
+    """Reserva el límite del lector y conserva los resúmenes de suites."""
+    limit = 1024 * 1024
+    if len(_json_bytes(value)) <= limit:
+        return
+    for field in ("not_run", "test_cases", "failed_cases"):
+        for suite in reversed(value.get("test_results", [])):
+            capture = suite.get("test_case_capture", {})
+            owner = capture if field == "not_run" else suite
+            if owner.get(field):
+                owner[field] = []
+                if capture:
+                    capture["truncated"] = True
+                if len(_json_bytes(value)) <= limit:
+                    return
+    raise ToolError("evidence_too_large", "La evidencia excede el límite de 1 MiB.")
 
 
 def public_cause(code, diagnosis=None):
@@ -780,7 +1013,12 @@ def public_text(value):
     result = {key: public_text(item) for key, item in value.items()}
     if "diagnosis" in result:
         result["diagnosis"] = _public_diagnosis(result)
-    if "message" in result:
+    if result.get("message") not in (
+        None,
+        "Identificador abreviado de JUnit.",
+        "Identificador omitido por saneamiento.",
+        "Pytest registró el caso como omitido.",
+    ):
         match = re.match(
             r"^(AssertionError|NotImplementedError|ModuleNotFoundError|RuntimeError|ValueError|TypeError|ImportError|SyntaxError|Exception)\b",
             str(result["message"]),
@@ -820,7 +1058,12 @@ def assemble_evidence(value, fragments=(), schemas=None):
         value["error_code"] = GENERIC_CODE
     if value.get("error_code") is None or value.get("failed_operation") not in FAILED_OPERATIONS:
         value.pop("failed_operation", None)
+    if value.get("stage") == "ci_pr2" and value.get("commit_sha"):
+        for suite in value.get("test_results", []):
+            if "test_cases" in suite:
+                suite.setdefault("commit_sha", value["commit_sha"])
     value = public_text(value)
+    _fit_evidence(value)
     sanitize(value)
     validate_schema(value, "factory-evidence.schema.json", schemas)
     if (value["status"] == "completed") != (value["error_code"] is None):
@@ -841,6 +1084,25 @@ def require_complete_dataset(evidence):
         )
 
 
+def github_evidence_identity(*, required=True):
+    """Devuelve la versión y la identidad del run, con una opción para bases locales."""
+    run_id = os.environ.get("GITHUB_RUN_ID")
+    run_attempt = os.environ.get("GITHUB_RUN_ATTEMPT")
+    if (
+        not required
+        and run_id is None
+        and run_attempt is None
+        and os.getenv("GITHUB_ACTIONS") != "true"
+    ):
+        return {"schema_version": "0.1"}
+    if not all(re.fullmatch(r"[1-9][0-9]{0,18}", value or "") for value in (run_id, run_attempt)):
+        raise ToolError(
+            "invalid_schema",
+            "El entorno debe indicar GITHUB_RUN_ID y GITHUB_RUN_ATTEMPT como enteros positivos.",
+        )
+    return {"schema_version": "0.2", "run_id": int(run_id), "run_attempt": int(run_attempt)}
+
+
 def main():
     """Expone la emisión y validación del JSON final."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -848,6 +1110,7 @@ def main():
     parser.add_argument("--stage", help="Etapa para construir una evidencia nueva.")
     parser.add_argument("--correlation-key", help="Clave estable de correlación.")
     parser.add_argument("--commit-sha", help="Commit exacto evaluado.")
+    parser.add_argument("--deployed-unit", nargs=2, metavar=("DOMINIO", "UNIDAD"))
     parser.add_argument("--status", choices=["completed", "failed"], default="completed")
     parser.add_argument("--job-status", help="Estado del job de Actions.")
     parser.add_argument("--fragment-dir", type=Path, help="Directorio de fragmentos JSON.")
@@ -875,7 +1138,6 @@ def main():
         if not all((args.stage, args.correlation_key, args.commit_sha)):
             parser.error("se requiere --input o bien --stage, --correlation-key y --commit-sha")
         value = {
-            "schema_version": "0.1",
             "correlation_key": args.correlation_key,
             "stage": args.stage,
             "status": args.status,
@@ -886,8 +1148,16 @@ def main():
             "test_results": [],
             "data_verifications": [],
         }
+    value.update(github_evidence_identity())
     try:
         evidence = assemble_evidence(value, map(load_document, args.fragment))
+        if args.deployed_unit and evidence["stage"] == "dev" and evidence.get("deployment"):
+            try:
+                evidence["deployed_unit_sha256"] = committed_unit_fingerprint(
+                    Path.cwd(), value["commit_sha"], unit_path(*args.deployed_unit)
+                )
+            except (*CONTROLLED_ERRORS, subprocess.TimeoutExpired):
+                print("Huella de la unidad DEV no disponible.", file=sys.stderr)
         if args.require_dataset:
             require_complete_dataset(evidence)
     except CONTROLLED_ERRORS as error:

@@ -9,11 +9,15 @@ from pathlib import Path
 
 from emit_evidence import (
     cli_entry,
+    collection_capture_env,
     failure_message,
+    junit_test_cases,
     load_document,
     public_cause,
     read_junit,
+    read_pytest_collection,
     run_command,
+    test_suite_fingerprint,
     unit_path,
     utc_now,
     write_json,
@@ -154,17 +158,23 @@ def run_quality(root, domain, unit, tests_only=False):
     violation = False
     environment_error = False
     if not tests_only:
+        map_path = directory / "scenario-map.toml"
+        mapping = load_document(map_path) if map_path.is_file() else {}
+        suite_sha256 = test_suite_fingerprint(root, unit_path(domain, unit)) if mapping else None
         with tempfile.TemporaryDirectory(prefix="etl-quality-") as temporary:
             temporary = Path(temporary)
             work = temporary / "work"
             work.mkdir()
             report = temporary / "pytest-report.xml"
+            collection = temporary / "collection.json"
             env = local_environment(temporary)
             env["PYTHONPATH"] = os.pathsep.join([str(root), env.get("PYTHONPATH", "")])
             command = [
                 sys.executable,
                 "-m",
                 "pytest",
+                "-p",
+                "emit_evidence",
                 f"--rootdir={directory}",
                 "-p",
                 "no:cacheprovider",
@@ -174,9 +184,12 @@ def run_quality(root, domain, unit, tests_only=False):
                 "-o",
                 "junit_family=xunit2",
             ]
-            process = run_command(command, work, env)
+            process = run_command(command, work, collection_capture_env(env, collection))
             violation = inspect_store(temporary, package, env)
             cases = read_junit(report) if report.exists() else []
+            case_details = junit_test_cases(
+                cases, read_pytest_collection(collection), mapping, suite_sha256
+            )
             failed = []
             failure_messages = []
             for case in cases:
@@ -225,7 +238,12 @@ def run_quality(root, domain, unit, tests_only=False):
                     "suite": "pytest",
                     "command": "pytest --junitxml=pytest-report.xml -o junit_family=xunit2 tests",
                     "result": "green" if is_green else "red",
-                    "passed_count": sum(not list(case) for case in cases),
+                    "passed_count": sum(
+                        all(case.find(tag) is None for tag in ("error", "failure", "skipped"))
+                        for case in cases
+                    ),
+                    "skipped_count": sum(case.find("skipped") is not None for case in cases),
+                    **case_details,
                     "failed_count": len(failed),
                     "failed_cases": failed,
                     "executed_at": utc_now(),
