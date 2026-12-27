@@ -26,11 +26,22 @@ jobs:
           persist-credentials: false
       - name: Proteger configuración del CI
         id: ci_config
+        # Compara desde el ancestro común: lo que avanzó solo en main no es un cambio de la PR.
         run: |
+          unavailable() {
+            echo "merge_base_unavailable=true" >> "$GITHUB_OUTPUT"
+            exit 1
+          }
+          merge_base=$(git merge-base --all "$BASE_SHA" "$EXPECTED_SHA") || unavailable
+          # Vacío o con varias líneas: no hay un ancestro único.
+          case "$merge_base" in ''|*[!0-9a-f]*) unavailable ;; esac
           status=0
-          git diff --exit-code "$BASE_SHA" "$EXPECTED_SHA" -- scripts schemas .github pyproject.toml uv.lock databricks.yml openspec/config.yaml tools/openspec || status=$?
-          if [ "$status" -eq 1 ]; then echo "changed=true" >> "$GITHUB_OUTPUT"; fi
-          exit "$status"
+          git diff --exit-code "$merge_base" "$EXPECTED_SHA" -- scripts schemas .github pyproject.toml uv.lock databricks.yml openspec/config.yaml tools/openspec || status=$?
+          case "$status" in
+            0) ;;
+            1) echo "changed=true" >> "$GITHUB_OUTPUT"; exit 1 ;;
+            *) unavailable ;;
+          esac
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: '0.13.9'
@@ -63,12 +74,15 @@ jobs:
         if: always() && steps.preparation.outcome != 'success'
         env:
           CONFIG_CHANGED: ${{ steps.ci_config.outputs.changed }}
+          MERGE_BASE_UNAVAILABLE: ${{ steps.ci_config.outputs.merge_base_unavailable }}
         run: |
           mkdir -p artifacts
           jq --null-input --arg stage ci_pr1 '
             {schema_version: "0.1", correlation_key: env.CORRELATION_KEY, stage: $stage, status: "failed"}
             + (if env.CONFIG_CHANGED == "true" then
                 {error_code: "ci_config_changed", diagnosis: "La PR modifica la configuración protegida del CI.", failed_operation: "ci_config_check"}
+              elif env.MERGE_BASE_UNAVAILABLE == "true" then
+                {error_code: "ci_merge_base_unavailable", diagnosis: "No se pudo comparar la PR desde una base común única.", failed_operation: "ci_config_check"}
               else
                 {error_code: "environment_setup_failed", diagnosis: "La preparación del entorno no terminó; revisar el run.", failed_operation: "environment_setup"}
               end)

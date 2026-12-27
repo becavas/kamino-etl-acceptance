@@ -36,16 +36,24 @@ OPERATIONS = {
 }
 
 
+def common_base(root, base):
+    """Exige un único ancestro común, como el paso que protege la configuración del CI."""
+    comparison = run_command(["git", "merge-base", "--all", base, "HEAD"], root)
+    ancestors = comparison.stdout.split()
+    if comparison.returncode or len(ancestors) != 1:
+        raise ToolError(
+            "ci_merge_base_unavailable", "No se pudo comparar la PR desde una base común única."
+        )
+    return ancestors[0]
+
+
 def check(root, branch, base, name):
     """Resuelve la fase desde la rama y ejecuta una única comprobación."""
     parts = branch.split("/")
     if len(parts) != 4 or parts[0] not in {"proposal", "product"}:
         raise ToolError("lane_violation", "Rama de PR inválida.")
     phase, domain, unit, change = parts
-    comparison = run_command(["git", "merge-base", base, "HEAD"], root)
-    if comparison.returncode:
-        raise ToolError("lane_violation", "No se puede resolver la base común de la PR.")
-    merge_base = comparison.stdout.strip()
+    merge_base = common_base(root, base)
     if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", change):
         raise ToolError("lane_violation", "Cambio de PR inválido.")
     if name == "lane":

@@ -62,7 +62,7 @@
         "null"
       ],
       "pattern": "^[a-z][a-z0-9_]{1,63}$",
-      "description": "Código técnico breve de error cuando `status` es `failed` o `rejected` (p. ej. `fixable_defect`, `false_green`, `tampered_tests`, `lane_violation`); `null` si el paso terminó en verde."
+      "description": "Código técnico breve de error cuando `status` es `failed` o `rejected` (p. ej. `fixable_defect`, `false_green`, `tampered_tests`, `lane_violation`, `ci_merge_base_unavailable`); `null` si el paso terminó en verde."
     },
     "diagnosis": {
       "type": [

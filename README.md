@@ -75,7 +75,15 @@ OIDC y rutas relativas. Se conserva el texto no sensible entre comillas, incluid
 descripción de los errores OAuth2 de Go. [Formato oficial de `RetrieveError.Error()`](https://github.com/golang/oauth2/blob/master/token.go) (consulta 2026-12-23).
 Si el run falla antes de terminar la preparación (checkout, uv, dependencias, JAR o CLI), un paso
 con `jq`, sin dependencias del repositorio, emite la evidencia mínima con `environment_setup_failed`;
-si la PR modifica la configuración protegida del CI, con `ci_config_changed`.
+si la PR modifica la configuración protegida del CI, con `ci_config_changed`. Ese diff parte del
+ancestro común de `main` y la PR, así que un avance de `main` no cuenta como cambio de la PR. Si no
+hay un ancestro único o Git falla, el código es `ci_merge_base_unavailable`. Límite aceptado: si falta
+el propio head de la PR, falla antes el checkout y el código es `environment_setup_failed`.
+`pull_request` ejecuta el workflow que trae la PR, así que una que lo modifique puede quitar esta
+protección. Por eso la fábrica repite el control al recibir el resultado: pide a GitHub los archivos de
+la PR y, si alguno está en una ruta protegida, falla el paso con `ci_config_changed` aunque el CI
+saliera en verde. Si cambia la lista de rutas en los workflows, cambiarla también en
+`src/factory/worker/ci_guard.py` de la fábrica.
 Límite conocido de la CLI 1.32.0: cuando falla el Job, `bundle run` devuelve el `StateMessage` del run; la excepción de la tarea puede seguir sin verse en ese log. [Código oficial](https://github.com/databricks/cli/blob/v1.32.0/bundle/run/jobs.go) (consulta 2026-12-23).
 
 **Contratos 0.2 en DEV.** En `deploy-dev.yml`, la entrada `dossier_schema` elige los jobs: vacía corre

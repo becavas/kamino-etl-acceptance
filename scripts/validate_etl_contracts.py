@@ -8,6 +8,7 @@ import math
 import re
 import sys
 import tomllib
+from collections import Counter
 from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -24,7 +25,12 @@ from emit_evidence import (
     write_json,
 )
 from table_names import table_name_error
-from unit_names import render_job_resource, render_names_block
+from unit_names import (
+    render_job_resource,
+    render_names_block,
+    verify_job_resource,
+    verify_names_blocks,
+)
 
 SECTIONS = {
     "Contexto": "context",
@@ -448,55 +454,106 @@ def _validate_against_ratified(package, ratified, schemas=None):
             )
 
 
-def validate_change_preservation(root, base_ref, domain, unit, change, schemas=None):
-    """En un `update-…` de 0.2 exige conservar bloques, recurso y escenarios entregados."""
+def _project_delivered_scenario(package, scenario):
+    """Compara las filas por multiplicidad, proyectadas a las columnas entregadas."""
+
+    def project(rows, columns):
+        if rows is None:
+            return None
+        return Counter(
+            tuple((name, repr(row[name])) for name in columns if name in row) for row in rows
+        )
+
+    return {
+        (section, item[identifier]): project(
+            scenario.get(section, {}).get(item[identifier]),
+            [column["name"] for column in item["columns"]],
+        )
+        for section, items, identifier in (
+            ("inputs", package["sources"], "id"),
+            ("expected", package["outputs"], "table"),
+        )
+        for item in items
+    }
+
+
+def validate_change_preservation(root, base_ref, domain, unit, change, schemas=None, *, audit=None):
+    """Conserva la estructura desplegada y los escenarios de una unidad 0.2."""
     if not change.startswith("update-"):
         return
     prefix = unit_path(domain, unit)
-    package = load_document(safe_path(root, f"{prefix}/package.toml"))
-    if package.get("schema_version") != "0.2":
-        return
-    scenarios = load_document(safe_path(root, f"{prefix}/data-scenarios.toml"))
-    validate_package(package, schemas)
-    validate_scenarios(package, scenarios, schemas)
-    base_pkg_cmd = run_command(["git", "show", f"{base_ref}:{prefix}/package.toml"], root)
-    base_scn_cmd = run_command(["git", "show", f"{base_ref}:{prefix}/data-scenarios.toml"], root)
-    if base_pkg_cmd.returncode or base_scn_cmd.returncode:
-        raise ToolError(
-            "output_contract_violation",
-            "Una modificación no puede alterar tareas, recursos ni bloques generados.",
-        )
+    structure_error = "Una modificación no puede alterar tareas, recursos ni bloques generados."
+    package_path = safe_path(root, f"{prefix}/package.toml")
+    scenarios_path = safe_path(root, f"{prefix}/data-scenarios.toml")
+    if not package_path.is_file():
+        raise ToolError("output_contract_violation", structure_error)
+    package = load_document(package_path)
+    scenarios = load_document(scenarios_path) if scenarios_path.is_file() else {}
+    previous = [
+        run_command(["git", "show", f"{base_ref}:{prefix}/{name}.toml"], root)
+        for name in ("package", "data-scenarios")
+    ]
+    if any(result.returncode for result in previous):
+        raise ToolError("output_contract_violation", structure_error)
     try:
-        base_package = tomllib.loads(base_pkg_cmd.stdout)
-        base_scenarios = tomllib.loads(base_scn_cmd.stdout)
+        base_package, base_scenarios = (tomllib.loads(result.stdout) for result in previous)
     except tomllib.TOMLDecodeError as error:
+        raise ToolError("output_contract_violation", structure_error) from error
+    if base_package.get("schema_version") != "0.2" or package.get("schema_version") != "0.2":
+        raise ToolError("output_contract_violation", structure_error)
+    delivered = {item["id"]: item for item in base_scenarios["scenarios"]}
+    revised = {item["id"]: item for item in scenarios.get("scenarios", [])}
+    changed = sorted(
+        scenario_id
+        for scenario_id, item in delivered.items()
+        if repr(item) != repr(revised.get(scenario_id))
+    )
+    if audit is not None:
+        audit["changed_scenarios"] = changed
+
+    def tasks(contract):
+        return {
+            task.get("task_key"): (
+                task.get("entrypoint"),
+                set(task.get("depends_on", [])),
+                set(task.get("outputs", [])),
+            )
+            for task in contract.get("tasks", [])
+        }
+
+    def sources(contract):
+        return {
+            (source.get("id"), source.get("kind"), source.get("table"), source.get("volume"))
+            for source in contract.get("sources", [])
+        }
+
+    def outputs(contract):
+        return {output.get("table") for output in contract.get("outputs", [])}
+
+    if sources(base_package) != sources(package) or outputs(base_package) != outputs(package):
+        raise ToolError("output_contract_violation", "El bloque de nombres generado fue alterado.")
+    if tasks(base_package) != tasks(package):
+        raise ToolError("output_contract_violation", structure_error)
+    validate_package(package, schemas)
+    if render_names_block(base_package) != render_names_block(package):
+        raise ToolError("output_contract_violation", "El bloque de nombres generado fue alterado.")
+    if render_job_resource(base_package) != render_job_resource(package):
         raise ToolError(
-            "output_contract_violation",
-            "Una modificación no puede alterar tareas, recursos ni bloques generados.",
-        ) from error
-    if base_package.get("schema_version") != "0.2":
-        raise ToolError(
-            "output_contract_violation",
-            "Una modificación no puede alterar tareas, recursos ni bloques generados.",
+            "output_contract_violation", "El recurso del bundle no coincide con el contrato."
         )
-    base_blocks = {
-        task["entrypoint"]: render_names_block(base_package) for task in base_package["tasks"]
-    }
-    new_blocks = {task["entrypoint"]: render_names_block(package) for task in package["tasks"]}
-    if base_blocks != new_blocks or render_job_resource(base_package) != render_job_resource(
-        package
+    verify_names_blocks(root, domain, unit, package)
+    verify_job_resource(root, domain, unit, package)
+    if any(
+        scenario_id not in revised
+        or _project_delivered_scenario(base_package, delivered[scenario_id])
+        != _project_delivered_scenario(base_package, revised[scenario_id])
+        for scenario_id in changed
     ):
-        raise ToolError(
-            "output_contract_violation",
-            "Una modificación no puede alterar tareas, recursos ni bloques generados.",
-        )
-    base_ids = {item["id"] for item in base_scenarios.get("scenarios", [])}
-    new_ids = {item["id"] for item in scenarios["scenarios"]}
-    if not base_ids <= new_ids:
         raise ToolError(
             "output_contract_violation",
             "Una modificación debe conservar los escenarios entregados.",
         )
+    validate_scenarios(package, scenarios, schemas)
 
 
 def validate_csv_text(raw_bytes, source):
