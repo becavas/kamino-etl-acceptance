@@ -100,6 +100,105 @@ def load_files(spark, arguments, source_id):
 # <<< factory:names
 
 
+# >>> factory:publication
+# Generado desde package.toml. No editar: se compara byte a byte.
+OUTPUT_SCHEMAS = {
+    "bronze.orders": (
+        ("order_id", "STRING", False),
+        ("customer_id", "STRING", False),
+        ("order_date", "DATE", False),
+        ("order_status", "STRING", False),
+        ("net_amount_usd", "DECIMAL(12,2)", False),
+        ("updated_at", "TIMESTAMP", False),
+        ("order_status_group", "STRING", False),
+    ),
+}
+
+
+def migrate_output(spark, arguments, name, backfill):
+    """Crea la salida o completa una migración aditiva antes del MERGE."""
+    columns = OUTPUT_SCHEMAS[name]
+    target = output_table(arguments, name)
+    expected = {column: (kind.lower(), nullable) for column, kind, nullable in columns}
+    if not spark.catalog.tableExists(target):
+        ddl = ", ".join(
+            f"`{column}` {kind}" + ("" if nullable else " NOT NULL")
+            for column, kind, nullable in columns
+        )
+        spark.sql(f"CREATE TABLE {target} ({ddl}) USING DELTA")  # noqa: S608
+        return
+
+    detail = spark.sql(f"DESCRIBE DETAIL {target}").first()
+    if detail["format"] != "delta":
+        raise ValueError(f"La salida {name} debe ser una tabla Delta.")
+    property_name = "factory.pendingBackfill"
+    marker = detail["properties"].get(property_name, "")
+    pending = set(marker.split(",")) if marker else set()
+    current = {
+        field.name: (field.dataType, field.nullable) for field in spark.catalog.listColumns(target)
+    }
+    incompatible = (current.keys() | pending) - expected.keys()
+    for column in current.keys() & expected.keys():
+        kind, nullable = current[column]
+        resuming = column in pending and nullable and (kind, False) == expected[column]
+        if current[column] != expected[column] and not resuming:
+            incompatible.add(column)
+    if incompatible:
+        names = ", ".join(sorted(incompatible))
+        raise ValueError(f"{name}: cambio de esquema no aditivo en {names}.")
+    missing = expected.keys() - current.keys()
+    remaining = pending | missing
+    if not remaining:
+        return
+    if any(
+        not isinstance(backfill.get(column), str) or not backfill[column].strip()
+        for column in remaining
+    ):
+        raise ValueError(f"{name}: falta una expresión de relleno para una columna pendiente.")
+
+    history = f"DESCRIBE HISTORY {target} LIMIT 1"
+    previous = spark.sql(history).first()["version"]
+    print(f"{name}: versión Delta anterior al intento de migración: {previous}.", flush=True)
+    if remaining != pending:
+        # Persiste la intención antes del DDL, incluso si el esquema final admite nulos.
+        marker = ",".join(sorted(remaining))
+        spark.sql(f"ALTER TABLE {target} SET TBLPROPERTIES ('{property_name}' = '{marker}')")
+    if missing:
+        additions = ", ".join(
+            f"`{column}` {kind}" for column, kind, _ in columns if column in missing
+        )
+        spark.sql(f"ALTER TABLE {target} ADD COLUMNS ({additions})")
+
+    for column in expected:
+        if column not in remaining:
+            continue
+        kind, nullable = expected[column]
+        quoted = f"`{column}`"
+        if current.get(column) == (kind, False):
+            print(f"{name}.{column}: 0 filas rellenadas en este intento.", flush=True)
+            continue
+        nulls = f"{quoted} IS NULL"
+        expression = f"CAST(({backfill[column]}) AS {kind})"
+        predicate = f"{nulls} AND {expression} IS NOT NULL"
+        rows = 0
+        if spark.table(target).where(predicate).take(1):
+            spark.sql(
+                f"UPDATE {target} SET {quoted} = {expression} WHERE {predicate}"  # noqa: S608
+            )
+            metrics = spark.sql(history).first()["operationMetrics"] or {}
+            rows = metrics.get("numUpdatedRows", "por confirmar")
+        print(f"{name}.{column}: {rows} filas rellenadas en este intento.", flush=True)
+        if not nullable:
+            if spark.table(target).where(nulls).take(1):
+                raise ValueError(f"{name}.{column}: quedan nulos después del relleno.")
+            spark.sql(f"ALTER TABLE {target} ALTER COLUMN {quoted} SET NOT NULL")
+    spark.sql(f"ALTER TABLE {target} UNSET TBLPROPERTIES ('{property_name}')")
+    print(f"{name}: migración aditiva completada.", flush=True)
+
+
+# <<< factory:publication
+
+
 SOURCE_ID = "orders_csv"
 OUTPUT_NAME = "bronze.orders"
 KEY_COLUMN = "order_id"
@@ -111,6 +210,7 @@ OUTPUT_COLUMNS = (
     "order_status",
     "net_amount_usd",
     "updated_at",
+    "order_status_group",
 )
 OUTPUT_DDL_COLUMNS = (
     "`order_id` STRING NOT NULL, "
@@ -118,8 +218,20 @@ OUTPUT_DDL_COLUMNS = (
     "`order_date` DATE NOT NULL, "
     "`order_status` STRING NOT NULL, "
     "`net_amount_usd` DECIMAL(12,2) NOT NULL, "
-    "`updated_at` TIMESTAMP NOT NULL"
+    "`updated_at` TIMESTAMP NOT NULL, "
+    "`order_status_group` STRING NOT NULL"
 )
+# TR-06: grupo del estado ya normalizado por TR-02. Expresión SQL determinista compartida por la
+# proyección normal (`sf.expr`) y por el relleno de las filas publicadas (LG-05@1).
+STATUS_GROUP_SQL = (
+    "CASE "
+    "WHEN order_status IN ('PENDING', 'CONFIRMED', 'UNKNOWN') THEN 'OPEN' "
+    "WHEN order_status IN ('SHIPPED', 'DELIVERED') THEN 'CLOSED' "
+    "WHEN order_status = 'CANCELLED' THEN 'CANCELLED' "
+    "ELSE 'OTHER' "
+    "END"
+)
+STATUS_GROUP_BACKFILL = {"order_status_group": STATUS_GROUP_SQL}
 # Texto que DECIMAL(12,2) representa sin redondear: hasta dos decimales; el desborde lo
 # detecta `try_cast`.
 AMOUNT_PATTERN = r"^[+-]?[0-9]+(\.[0-9]{1,2})?$"
@@ -163,7 +275,7 @@ def typed_orders(raw):
 
 
 def latest_orders(orders):
-    """Conserva una fila por order_id: la más reciente y, si empatan, la de mayor importe."""
+    """Conserva una fila por order_id (TR-04) y clasifica su estado (TR-06)."""
     ranking = Window.partitionBy(KEY_COLUMN).orderBy(
         sf.col("updated_at").desc(),
         sf.col("net_amount_usd").desc(),
@@ -174,6 +286,7 @@ def latest_orders(orders):
     return (
         orders.withColumn("_rank", sf.row_number().over(ranking))
         .where(sf.col("_rank") == 1)
+        .withColumn("order_status_group", sf.expr(STATUS_GROUP_SQL))
         .select(*OUTPUT_COLUMNS)
     )
 
@@ -196,6 +309,8 @@ def main():
     spark = SparkSession.builder.getOrCreate()
     arguments = parse_arguments()
     spark.conf.set("spark.sql.session.timeZone", "UTC")
+    # LG-05@1: migra la salida entregada antes del MERGE, también sin archivos nuevos.
+    migrate_output(spark, arguments, "bronze.orders", STATUS_GROUP_BACKFILL)
     staging = load_files(spark, arguments, SOURCE_ID)
     orders = latest_orders(typed_orders(spark.table(staging)))
     merge_orders(spark, output_table(arguments, OUTPUT_NAME), orders)

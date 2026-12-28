@@ -5,7 +5,15 @@ import sys
 
 import pytest
 
-from .support import CATALOG, NON_UTC_ZONE, OUTPUT, REPO_ROOT, STAGING_TABLE, JobRunner
+from .support import (
+    CATALOG,
+    NON_UTC_ZONE,
+    OUTPUT,
+    REPO_ROOT,
+    STAGING_TABLE,
+    JobRunner,
+    LocalSetNotNull,
+)
 
 # Los puntos de entrada se importan como `pipelines.<dominio>.<unidad>.src.<módulo>`.
 if str(REPO_ROOT) not in sys.path:
@@ -62,3 +70,9 @@ def job(spark, tmp_path, monkeypatch):
     _drop_tables(spark)
     yield JobRunner(spark, tmp_path / "volume", monkeypatch)
     _drop_tables(spark)
+
+
+@pytest.fixture
+def local_not_null(monkeypatch):
+    """Sustituye `SET NOT NULL`, que Delta local rechaza, solo en las pruebas de migración."""
+    return LocalSetNotNull(monkeypatch)
