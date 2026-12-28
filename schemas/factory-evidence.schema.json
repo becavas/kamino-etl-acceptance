@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:factory-v2:schema:factory-evidence:0.1.1",
+  "$id": "urn:factory-v2:schema:factory-evidence:0.2",
   "title": "Artefacto de evidencia determinista por etapa (factory-evidence-<stage>.json)",
   "description": "Esquema JSON Schema 2020-12 del artefacto saneado que los pasos deterministas de cada workflow (en kamino-ai-etl-factory o en el repositorio ETL) suben como artefacto del run y que el trabajador asíncrono de la fábrica descarga con el token de la GitHub App para persistir `test_results` (incluida su columna `failed_cases` en `jsonb` según decisión 50), `data_verifications`, `openspec_changes`, subpasos `openspec_*` y metadatos de despliegue en PostgreSQL (`esquema.sql`). Nunca contiene secretos, credenciales ni filas de datos de negocio.",
   "type": "object",
@@ -17,11 +17,43 @@
     "test_results",
     "data_verifications"
   ],
+  "if": {
+    "properties": {
+      "schema_version": {
+        "const": "0.2"
+      }
+    }
+  },
+  "then": {
+    "required": [
+      "run_id",
+      "run_attempt"
+    ]
+  },
+  "else": {
+    "properties": {
+      "run_id": false,
+      "run_attempt": false
+    }
+  },
   "properties": {
     "schema_version": {
       "type": "string",
-      "const": "0.1",
+      "enum": [
+        "0.1",
+        "0.2"
+      ],
       "description": "Versión del contrato del artefacto de evidencia."
+    },
+    "run_id": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Identificador del run de GitHub Actions que emitió la evidencia."
+    },
+    "run_attempt": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Número de intento del run de GitHub Actions, a partir de 1."
     },
     "correlation_key": {
       "type": "string",
@@ -224,6 +256,203 @@
         }
       }
     },
+    "tested_commit_sha": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 40,
+      "pattern": "^[0-9a-f]{40}$",
+      "description": "Commit local del árbol efectivamente probado."
+    },
+    "tested_unit_sha256": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "Huella del contenido versionable de la unidad probada."
+    },
+    "deployed_unit_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "Huella de la unidad en el commit acreditado del despliegue DEV."
+    },
+    "agent_decisions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "count",
+        "sha256",
+        "anchors_checked",
+        "warnings",
+        "artifact"
+      ],
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 15
+        },
+        "sha256": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "decisions": {
+          "type": "array",
+          "maxItems": 15,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "type", "rule"],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+              },
+              "type": {
+                "enum": ["deduplication", "tie_break", "test_selection", "diagnosis", "other"]
+              },
+              "rule": {
+                "type": ["string", "null"],
+                "maxLength": 100,
+                "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9._-]{1,63}|LG-[0-9]{2}@[1-9][0-9]*)$"
+              }
+            }
+          }
+        },
+        "anchors_checked": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "decision_id",
+              "type",
+              "reference",
+              "result",
+              "reason"
+            ],
+            "properties": {
+              "decision_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
+              },
+              "type": {
+                "enum": [
+                  "code",
+                  "test",
+                  "scenario",
+                  "guideline",
+                  "rule"
+                ]
+              },
+              "reference": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 700
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "result": {
+                "enum": [
+                  "matched",
+                  "mismatch",
+                  "unavailable",
+                  "not_applicable"
+                ]
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100,
+                "pattern": "^[a-z_]+$"
+              },
+              "sha256": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "outcome": {
+                "enum": [
+                  "passed",
+                  "failed",
+                  "error",
+                  "skipped"
+                ]
+              }
+            }
+          },
+          "maxItems": 75
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "pattern": "^[a-z_]+$"
+          },
+          "maxItems": 24
+        },
+        "artifact": {
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "sha256",
+                "size_bytes",
+                "schema_version"
+              ],
+              "properties": {
+                "id": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "ID confirmado de la subida del cuerpo en GitHub Actions."
+                },
+                "name": {
+                  "const": "factory-agent-decisions"
+                },
+                "sha256": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64,
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "size_bytes": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2097152
+                },
+                "schema_version": {
+                  "const": "0.1"
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "description": "Metadatos del registro saneado y cotejos de referencias."
+    },
     "test_results": {
       "type": "array",
       "description": "Resumen inmutable de cada suite determinista ejecutada en la etapa para insertar en `factory.test_results` (con los casos fallidos o con error en `factory.test_results.failed_cases`, decisión 50).",
@@ -318,6 +547,101 @@
             "type": "string",
             "format": "date-time",
             "description": "Marca temporal UTC de ejecución de la suite (`factory.test_results.executed_at`)."
+          },
+          "test_cases": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "nodeid",
+                "outcome",
+                "rule_ids",
+                "message"
+              ],
+              "properties": {
+                "nodeid": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                "outcome": {
+                  "enum": [
+                    "passed",
+                    "failed",
+                    "error",
+                    "skipped"
+                  ]
+                },
+                "rule_ids": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  },
+                  "maxItems": 32,
+                  "uniqueItems": true
+                },
+                "message": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 160
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            },
+            "maxItems": 300,
+            "description": "Casos observados en el JUnit de esta suite."
+          },
+          "test_case_capture": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "reported_count",
+              "collection_complete",
+              "not_run_count",
+              "not_run",
+              "truncated"
+            ],
+            "properties": {
+              "reported_count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "collection_complete": {
+                "type": "boolean"
+              },
+              "not_run_count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "not_run": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                "maxItems": 300
+              },
+              "truncated": {
+                "type": "boolean"
+              },
+              "suite_sha256": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            },
+            "description": "Conciliación de la colección de la misma ejecución con los resultados JUnit."
           },
           "failed_cases": {
             "type": [
@@ -432,6 +756,11 @@
               "contract"
             ],
             "description": "Método de comparación ejecutado (`factory.data_verifications.comparator`, decisión 27)."
+          },
+          "scenario_id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]{1,62}$",
+            "description": "Identificador del escenario comparado por esta verificación, si se verificó su alcance."
           },
           "output_table": {
             "type": "string",

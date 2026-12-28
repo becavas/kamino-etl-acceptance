@@ -72,7 +72,9 @@ jobs:
         run: |
           mkdir -p artifacts
           jq --null-input --arg stage certi_deploy '
-            {schema_version: "0.1", correlation_key: env.CORRELATION_KEY, stage: $stage, status: "failed"}
+            {schema_version: "0.2", run_id: (env.GITHUB_RUN_ID | tonumber),
+             run_attempt: (env.GITHUB_RUN_ATTEMPT | tonumber),
+             correlation_key: env.CORRELATION_KEY, stage: $stage, status: "failed"}
             + {error_code: "environment_setup_failed", diagnosis: "La preparación del entorno no terminó; revisar el run.", failed_operation: "environment_setup"}
             + {commit_sha: env.EXPECTED_SHA, generated_at: (now | floor | todate), test_results: [], data_verifications: []}
           ' > artifacts/factory-evidence-certi_deploy.json
@@ -144,7 +146,9 @@ jobs:
         run: |
           mkdir -p artifacts
           jq --null-input --arg stage certi_deploy '
-            {schema_version: "0.1", correlation_key: env.CORRELATION_KEY, stage: $stage, status: "failed"}
+            {schema_version: "0.2", run_id: (env.GITHUB_RUN_ID | tonumber),
+             run_attempt: (env.GITHUB_RUN_ATTEMPT | tonumber),
+             correlation_key: env.CORRELATION_KEY, stage: $stage, status: "failed"}
             + {error_code: "environment_setup_failed", diagnosis: "La preparación del entorno no terminó; revisar el run.", failed_operation: "environment_setup"}
             + {commit_sha: env.EXPECTED_SHA, generated_at: (now | floor | todate), test_results: [], data_verifications: []}
           ' > artifacts/factory-evidence-certi_deploy.json

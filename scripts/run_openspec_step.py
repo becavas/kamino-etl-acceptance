@@ -1,10 +1,13 @@
 """Ejecuta OpenSpec 2.4.1 y registra sus operaciones deterministas reales."""
 
 import argparse
+import hashlib
+import json
 import re
 import sys
 from pathlib import Path
 
+from capture_bundle import MAX_BODY_BYTES, read_body, write_bundle
 from emit_evidence import (
     ToolError,
     cli_entry,
@@ -13,14 +16,94 @@ from emit_evidence import (
     utc_now,
     write_json,
 )
+from masking import mask_text
+
+# Huella de cada instantánea escrita en este proceso; el arnés la coteja antes de subirla.
+SNAPSHOTS = {}
 
 OPEN_SPEC_VERSION = "2.4.1"
 
 
-def run_openspec(root, step, change):
-    """Valida o aplica y archiva deltas mediante el comando oficial archive."""
+def _snapshot(root, step, change, output, role, validated):
+    substep = "openspec_propose" if step == "propose" else "openspec_archive"
+    metadata = {"substep": substep, "change": change, "validated": validated}
+    try:
+        archives = safe_path(root, "openspec/changes/archive")
+        archived = sorted(archives.glob(f"????-??-??-{change}")) if step != "propose" else []
+        if len(archived) > 1:
+            raise ValueError
+        change_dir = (
+            safe_path(root, archived[0].relative_to(root))
+            if archived
+            else safe_path(root, f"openspec/changes/{change}")
+        )
+        if not change_dir.is_dir():
+            return
+        specs = safe_path(root, change_dir.relative_to(root) / "specs")
+        deltas = sorted(specs.glob("*/spec.md"))
+        if archived:
+            paths = sorted(
+                path for path in change_dir.rglob("*") if not path.is_dir() or path.is_symlink()
+            )
+            paths.extend(
+                root / "openspec/specs" / delta.parent.name / "spec.md" for delta in deltas
+            )
+        else:
+            paths = [change_dir / "proposal.md", change_dir / "tasks.md", *deltas]
+        records = [json.dumps(metadata) + "\n"]
+        files = []
+        total = len(records[0])
+        incomplete = not validated or not deltas or (step != "propose" and not archived)
+        for path in paths:
+            relative = path.relative_to(root).as_posix()
+            try:
+                raw = read_body(safe_path(root, relative))
+            except FileNotFoundError:
+                incomplete = True
+                continue
+            body, _ = mask_text(raw.decode("utf-8"))
+            masked_path, _ = mask_text(relative)
+            entry = {"path": masked_path, "sha256": hashlib.sha256(body.encode()).hexdigest()}
+            line = json.dumps({**entry, "body": body}) + "\n"
+            total += len(line)
+            if total > MAX_BODY_BYTES:
+                raise OverflowError
+            files.append(entry)
+            records.append(line)
+        metadata["files"] = files
+        body = "".join(records).encode("utf-8")
+        piece = (
+            (body, "partial", "snapshot_incomplete", metadata)
+            if incomplete
+            else (body, "available", None, metadata)
+        )
+    except OverflowError:
+        piece = (None, "blocked", "too_large", metadata)
+    except (OSError, ValueError, ToolError):
+        piece = (None, "blocked", "redaction_blocked", metadata)
+    SNAPSHOTS[Path(output)] = write_bundle(output, role, {"openspec": piece})
+
+
+def run_openspec(root, step, change, *, capture_output=None, capture_role=None):
+    """Valida o archiva y conserva, cuando se solicita, una instantánea saneada."""
     if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", change):
         raise ToolError("invalid_schema", "Nombre de cambio inválido.")
+    validated = False
+    try:
+        result = _run_openspec(root, step, change)
+        validated = True
+        return result
+    finally:
+        if capture_output is not None and capture_role and step != "validate":
+            try:
+                _snapshot(
+                    Path(root).resolve(), step, change, capture_output, capture_role, validated
+                )
+            except (OSError, KeyError, ValueError):
+                print("No se pudo preparar la captura de OpenSpec.", file=sys.stderr)
+
+
+def _run_openspec(root, step, change):
     version = run_command(["openspec", "--version"], root)
     if version.returncode or version.stdout.strip() != OPEN_SPEC_VERSION:
         raise ToolError(

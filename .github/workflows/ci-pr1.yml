@@ -78,7 +78,9 @@ jobs:
         run: |
           mkdir -p artifacts
           jq --null-input --arg stage ci_pr1 '
-            {schema_version: "0.1", correlation_key: env.CORRELATION_KEY, stage: $stage, status: "failed"}
+            {schema_version: "0.2", run_id: (env.GITHUB_RUN_ID | tonumber),
+             run_attempt: (env.GITHUB_RUN_ATTEMPT | tonumber),
+             correlation_key: env.CORRELATION_KEY, stage: $stage, status: "failed"}
             + (if env.CONFIG_CHANGED == "true" then
                 {error_code: "ci_config_changed", diagnosis: "La PR modifica la configuración protegida del CI.", failed_operation: "ci_config_check"}
               elif env.MERGE_BASE_UNAVAILABLE == "true" then
