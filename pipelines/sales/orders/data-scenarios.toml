@@ -1,0 +1,387 @@
+schema_version = "0.2"
+unit = "orders"
+timezone = "UTC"
+
+# Datos exclusivamente sintéticos. Una columna ausente en una fila representa un valor nulo.
+
+[[scenarios]]
+id = "orders-nominal"
+category = "nominal"
+description = "Dos pedidos válidos y sin duplicados llegan en el primer archivo y se publican tal cual."
+acceptance_batch = 1
+
+[[scenarios.inputs.orders_csv]]
+order_id = "ORD-N001"
+customer_id = "CUS-N001"
+order_date = "2026-12-01"
+order_status = "SHIPPED"
+net_amount_usd = "150.00"
+updated_at = "2026-12-01T10:00:00Z"
+
+[[scenarios.inputs.orders_csv]]
+order_id = "ORD-N002"
+customer_id = "CUS-N002"
+order_date = "2026-12-02"
+order_status = "PENDING"
+net_amount_usd = "89.90"
+updated_at = "2026-12-02T08:15:00Z"
+
+[[scenarios.expected."bronze.orders"]]
+order_id = "ORD-N001"
+customer_id = "CUS-N001"
+order_date = "2026-12-01"
+order_status = "SHIPPED"
+net_amount_usd = "150.00"
+updated_at = "2026-12-01T10:00:00Z"
+
+[[scenarios.expected."bronze.orders"]]
+order_id = "ORD-N002"
+customer_id = "CUS-N002"
+order_date = "2026-12-02"
+order_status = "PENDING"
+net_amount_usd = "89.90"
+updated_at = "2026-12-02T08:15:00Z"
+
+[[scenarios]]
+id = "orders-edge-normalization"
+category = "edge"
+description = "Claves con espacios laterales y minúsculas se normalizan; importe máximo de DECIMAL(12,2), importe entero y 29 de febrero bisiesto."
+acceptance_batch = 1
+
+[[scenarios.inputs.orders_csv]]
+order_id = "  ord-e001 "
+customer_id = " cus-e001"
+order_date = "2026-12-03"
+order_status = "DELIVERED"
+net_amount_usd = "9999999999.99"
+updated_at = "2026-12-03T12:00:00Z"
+
+[[scenarios.inputs.orders_csv]]
+order_id = "ord-e002"
+customer_id = "cus-e002  "
+order_date = "2028-02-29"
+order_status = "PENDING"
+net_amount_usd = "42"
+updated_at = "2026-12-31T23:59:59Z"
+
+[[scenarios.expected."bronze.orders"]]
+order_id = "ORD-E001"
+customer_id = "CUS-E001"
+order_date = "2026-12-03"
+order_status = "DELIVERED"
+net_amount_usd = "9999999999.99"
+updated_at = "2026-12-03T12:00:00Z"
+
+[[scenarios.expected."bronze.orders"]]
+order_id = "ORD-E002"
+customer_id = "CUS-E002"
+order_date = "2028-02-29"
+order_status = "PENDING"
+net_amount_usd = "42.00"
+updated_at = "2026-12-31T23:59:59Z"
+
+[[scenarios]]
+id = "orders-duplicates"
+category = "duplicates"
+description = "Varias versiones de un pedido conservan la de updated_at más reciente; con el mismo updated_at gana el net_amount_usd mayor."
+acceptance_batch = 1
+
+[[scenarios.inputs.orders_csv]]
+order_id = "ORD-D001"
+customer_id = "CUS-D001"
+order_date = "2026-12-04"
+order_status = "PENDING"
+net_amount_usd = "10.00"
+updated_at = "2026-12-04T09:00:00Z"
+
+[[scenarios.inputs.orders_csv]]
+order_id = " ord-d001"
+customer_id = "CUS-D001"
+order_date = "2026-12-04"
+order_status = "CONFIRMED"
+net_amount_usd = "50.00"
+updated_at = "2026-12-04T10:00:00Z"
+
+[[scenarios.inputs.orders_csv]]
+order_id = "ORD-D001"
+customer_id = "CUS-D001"
+order_date = "2026-12-04"
+order_status = "SHIPPED"
+net_amount_usd = "12.00"
+updated_at = "2026-12-04T11:00:00Z"
+
+[[scenarios.inputs.orders_csv]]
+order_id = "ORD-D002"
+customer_id = "CUS-D002"
+order_date = "2026-12-05"
+order_status = "PENDING"
+net_amount_usd = "20.00"
+updated_at = "2026-12-05T08:00:00Z"
+
+[[scenarios.inputs.orders_csv]]
+order_id = "ORD-D002"
+customer_id = "CUS-D002"
+order_date = "2026-12-05"
+order_status = "CANCELLED"
+net_amount_usd = "25.50"
+updated_at = "2026-12-05T08:00:00Z"
+
+[[scenarios.expected."bronze.orders"]]
+order_id = "ORD-D001"
+customer_id = "CUS-D001"
+order_date = "2026-12-04"
+order_status = "SHIPPED"
+net_amount_usd = "12.00"
+updated_at = "2026-12-04T11:00:00Z"
+
+[[scenarios.expected."bronze.orders"]]
+order_id = "ORD-D002"
+customer_id = "CUS-D002"
+order_date = "2026-12-05"
+order_status = "CANCELLED"
+net_amount_usd = "25.50"
+updated_at = "2026-12-05T08:00:00Z"
+
+[[scenarios]]
+id = "orders-nulls"
+category = "nulls"
+description = "Estado ausente se guarda como UNKNOWN; filas sin order_id, sin customer_id, con customer_id en blanco o sin importe se rechazan."
+acceptance_batch = 1
+
+[[scenarios.inputs.orders_csv]]
+order_id = "ORD-U001"
+customer_id = "CUS-U001"
+order_date = "2026-12-07"
+net_amount_usd = "30.00"
+updated_at = "2026-12-07T09:30:00Z"
+
+[[scenarios.inputs.orders_csv]]
+customer_id = "CUS-U002"
+order_date = "2026-12-07"
+order_status = "PENDING"
+net_amount_usd = "31.00"
+updated_at = "2026-12-07T09:31:00Z"
+
+[[scenarios.inputs.orders_csv]]
+order_id = "ORD-U003"
+order_date = "2026-12-07"
+order_status = "PENDING"
+net_amount_usd = "32.00"
+updated_at = "2026-12-07T09:32:00Z"
+
+[[scenarios.inputs.orders_csv]]
+order_id = "ORD-U004"
+customer_id = "   "
+order_date = "2026-12-07"
+order_status = "PENDING"
+net_amount_usd = "33.00"
+updated_at = "2026-12-07T09:33:00Z"
+
+[[scenarios.inputs.orders_csv]]
+order_id = "ORD-U005"
+customer_id = "CUS-U005"
+order_date = "2026-12-07"
+order_status = "PENDING"
+updated_at = "2026-12-07T09:35:00Z"
+
+[[scenarios.expected."bronze.orders"]]
+order_id = "ORD-U001"
+customer_id = "CUS-U001"
+order_date = "2026-12-07"
+order_status = "UNKNOWN"
+net_amount_usd = "30.00"
+updated_at = "2026-12-07T09:30:00Z"
+
+[[scenarios]]
+id = "orders-rejection"
+category = "rejection"
+description = "Importes, fechas y horas no convertibles se rechazan antes de deduplicar; las filas válidas se publican."
+acceptance_batch = 1
+
+[[scenarios.inputs.orders_csv]]
+order_id = "ORD-R001"
+customer_id = "CUS-R001"
+order_date = "2026-12-08"
+order_status = "PENDING"
+net_amount_usd = "abc"
+updated_at = "2026-12-08T10:00:00Z"
+
+[[scenarios.inputs.orders_csv]]
+order_id = "ORD-R002"
+customer_id = "CUS-R002"
+order_date = "2026-13-40"
+order_status = "PENDING"
+net_amount_usd = "40.00"
+updated_at = "2026-12-08T10:01:00Z"
+
+[[scenarios.inputs.orders_csv]]
+order_id = "ORD-R003"
+customer_id = "CUS-R003"
+order_date = "2026-12-08"
+order_status = "PENDING"
+net_amount_usd = "41.00"
+updated_at = "2026-12-08T10:02:00"
+
+[[scenarios.inputs.orders_csv]]
+order_id = "ORD-R004"
+customer_id = "CUS-R004"
+order_date = "2026-12-08"
+order_status = "PENDING"
+net_amount_usd = "12345678901.00"
+updated_at = "2026-12-08T10:03:00Z"
+
+[[scenarios.inputs.orders_csv]]
+order_id = "ORD-R005"
+customer_id = "CUS-R005"
+order_date = "2026-02-30"
+order_status = "PENDING"
+net_amount_usd = "43.00"
+updated_at = "2026-12-08T10:04:00Z"
+
+[[scenarios.inputs.orders_csv]]
+order_id = "ORD-R006"
+customer_id = "CUS-R006"
+order_date = "2026-12-08"
+order_status = "SHIPPED"
+net_amount_usd = "44.00"
+updated_at = "2026-12-08T10:05:00Z"
+
+[[scenarios.inputs.orders_csv]]
+order_id = "ORD-R007"
+customer_id = "CUS-R007"
+order_date = "2026-12-08"
+order_status = "PENDING"
+net_amount_usd = "45.00"
+updated_at = "2026-12-08T10:06:00Z"
+
+[[scenarios.inputs.orders_csv]]
+order_id = "ORD-R007"
+customer_id = "CUS-R007"
+order_date = "2026-12-08"
+order_status = "SHIPPED"
+net_amount_usd = "xyz"
+updated_at = "2026-12-08T11:06:00Z"
+
+[[scenarios.expected."bronze.orders"]]
+order_id = "ORD-R006"
+customer_id = "CUS-R006"
+order_date = "2026-12-08"
+order_status = "SHIPPED"
+net_amount_usd = "44.00"
+updated_at = "2026-12-08T10:05:00Z"
+
+[[scenarios.expected."bronze.orders"]]
+order_id = "ORD-R007"
+customer_id = "CUS-R007"
+order_date = "2026-12-08"
+order_status = "PENDING"
+net_amount_usd = "45.00"
+updated_at = "2026-12-08T10:06:00Z"
+
+[[scenarios]]
+id = "orders-temporal-utc"
+category = "temporal_utc"
+description = "Horas con desfase se guardan en UTC al cruzar la medianoche y la versión más reciente se elige por instante, no por texto."
+acceptance_batch = 1
+
+[[scenarios.inputs.orders_csv]]
+order_id = "ORD-T001"
+customer_id = "CUS-T001"
+order_date = "2026-12-25"
+order_status = "PENDING"
+net_amount_usd = "60.00"
+updated_at = "2026-12-25T23:30:00-05:00"
+
+[[scenarios.inputs.orders_csv]]
+order_id = "ORD-T002"
+customer_id = "CUS-T002"
+order_date = "2026-12-26"
+order_status = "SHIPPED"
+net_amount_usd = "61.00"
+updated_at = "2026-12-26T01:15:00+02:00"
+
+[[scenarios.inputs.orders_csv]]
+order_id = "ORD-T003"
+customer_id = "CUS-T003"
+order_date = "2026-12-20"
+order_status = "PENDING"
+net_amount_usd = "70.00"
+updated_at = "2026-12-20T10:00:00Z"
+
+[[scenarios.inputs.orders_csv]]
+order_id = "ORD-T003"
+customer_id = "CUS-T003"
+order_date = "2026-12-20"
+order_status = "SHIPPED"
+net_amount_usd = "62.00"
+updated_at = "2026-12-20T06:00:00-05:00"
+
+[[scenarios.expected."bronze.orders"]]
+order_id = "ORD-T001"
+customer_id = "CUS-T001"
+order_date = "2026-12-25"
+order_status = "PENDING"
+net_amount_usd = "60.00"
+updated_at = "2026-12-26T04:30:00Z"
+
+[[scenarios.expected."bronze.orders"]]
+order_id = "ORD-T002"
+customer_id = "CUS-T002"
+order_date = "2026-12-26"
+order_status = "SHIPPED"
+net_amount_usd = "61.00"
+updated_at = "2026-12-25T23:15:00Z"
+
+[[scenarios.expected."bronze.orders"]]
+order_id = "ORD-T003"
+customer_id = "CUS-T003"
+order_date = "2026-12-20"
+order_status = "SHIPPED"
+net_amount_usd = "62.00"
+updated_at = "2026-12-20T11:00:00Z"
+
+[[scenarios]]
+id = "orders-second-file"
+category = "nominal"
+description = "Un segundo archivo añade pedidos nuevos, deduplicados entre sus filas, sin alterar los ya cargados ni repetirse al reejecutar."
+acceptance_batch = 2
+
+[[scenarios.inputs.orders_csv]]
+order_id = "ORD-B001"
+customer_id = "CUS-B001"
+order_date = "2026-12-27"
+order_status = "PENDING"
+net_amount_usd = "80.00"
+updated_at = "2026-12-27T08:00:00Z"
+
+[[scenarios.inputs.orders_csv]]
+order_id = "ORD-B002"
+customer_id = "CUS-B002"
+order_date = "2026-12-27"
+order_status = "PENDING"
+net_amount_usd = "81.00"
+updated_at = "2026-12-27T08:30:00Z"
+
+[[scenarios.inputs.orders_csv]]
+order_id = "ORD-B002"
+customer_id = "CUS-B002"
+order_date = "2026-12-27"
+order_status = "SHIPPED"
+net_amount_usd = "81.00"
+updated_at = "2026-12-27T09:30:00Z"
+
+[[scenarios.expected."bronze.orders"]]
+order_id = "ORD-B001"
+customer_id = "CUS-B001"
+order_date = "2026-12-27"
+order_status = "PENDING"
+net_amount_usd = "80.00"
+updated_at = "2026-12-27T08:00:00Z"
+
+[[scenarios.expected."bronze.orders"]]
+order_id = "ORD-B002"
+customer_id = "CUS-B002"
+order_date = "2026-12-27"
+order_status = "SHIPPED"
+net_amount_usd = "81.00"
+updated_at = "2026-12-27T09:30:00Z"
