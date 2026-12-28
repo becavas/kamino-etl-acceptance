@@ -1,0 +1,57 @@
+schema_version = "0.2"
+unit = "orders"
+
+[[mappings]]
+scenario_id = "orders-nominal"
+output_table = "bronze.orders"
+pytest_nodeid = "tests/test_orders.py::test_first_file_publishes_expected_rows[orders-nominal]"
+expected_red = true
+requirement = { capability = "orders-ingestion", name = "Contrato de columnas de bronze.orders" }
+
+[[mappings]]
+scenario_id = "orders-edge-normalization"
+output_table = "bronze.orders"
+pytest_nodeid = "tests/test_orders.py::test_first_file_publishes_expected_rows[orders-edge-normalization]"
+expected_red = true
+rule_ids = ["TR-01", "QR-02", "QR-03"]
+requirement = { capability = "orders-ingestion", name = "Normalización de claves de pedido y cliente" }
+
+[[mappings]]
+scenario_id = "orders-duplicates"
+output_table = "bronze.orders"
+pytest_nodeid = "tests/test_orders.py::test_first_file_publishes_expected_rows[orders-duplicates]"
+expected_red = true
+rule_ids = ["TR-01", "TR-04"]
+requirement = { capability = "orders-ingestion", name = "Una fila por pedido" }
+
+[[mappings]]
+scenario_id = "orders-nulls"
+output_table = "bronze.orders"
+pytest_nodeid = "tests/test_orders.py::test_first_file_publishes_expected_rows[orders-nulls]"
+expected_red = true
+rule_ids = ["TR-02", "QR-01", "QR-02"]
+requirement = { capability = "orders-ingestion", name = "Estado de pedido por defecto" }
+
+[[mappings]]
+scenario_id = "orders-rejection"
+output_table = "bronze.orders"
+pytest_nodeid = "tests/test_orders.py::test_first_file_publishes_expected_rows[orders-rejection]"
+expected_red = true
+rule_ids = ["QR-02", "QR-03", "QR-04", "TR-04"]
+requirement = { capability = "orders-ingestion", name = "Rechazo de filas inválidas" }
+
+[[mappings]]
+scenario_id = "orders-temporal-utc"
+output_table = "bronze.orders"
+pytest_nodeid = "tests/test_orders.py::test_first_file_publishes_expected_rows[orders-temporal-utc]"
+expected_red = true
+rule_ids = ["TR-03", "TR-04", "LG-04@1"]
+requirement = { capability = "orders-ingestion", name = "Horas de actualización en UTC" }
+
+[[mappings]]
+scenario_id = "orders-second-file"
+output_table = "bronze.orders"
+pytest_nodeid = "tests/test_orders.py::test_second_file_is_incorporated_once"
+expected_red = true
+rule_ids = ["TR-05", "TR-04"]
+requirement = { capability = "orders-ingestion", name = "Carga incremental de archivos de pedidos" }
