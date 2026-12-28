@@ -253,6 +253,8 @@ FAILURE_CAUSES = {
         "El mapa no cubre los escenarios aprobados.",
         "Un cambio requiere pruebas nuevas y de regresión.",
         "Un nodeid no existe en la colección de pytest.",
+        "Un vínculo entregado debe marcarse como regresión (expected_red = false).",
+        "No se pudo leer el mapa de escenarios entregado.",
     ),
     "independent_reader_required": (
         "La lectura exige una identidad independiente.",
@@ -956,7 +958,15 @@ def _fit_evidence(value):
 
 
 def public_cause(code, diagnosis=None):
-    """Conserva la causa si es del catálogo de su código; si no, devuelve la general."""
+    """Conserva las causas catalogadas y los vínculos entregados con identificadores saneados."""
+    if code == "incomplete_scenario_coverage" and isinstance(diagnosis, str):
+        missing_link = re.fullmatch(
+            r"Falta el vínculo entregado del escenario [a-z0-9][a-z0-9_-]{1,62} "
+            r"\([a-z][a-z0-9_]*\.[a-z][a-z0-9_]*\) con (tests/.+\.py::.+)\.",
+            diagnosis,
+        )
+        if missing_link and len(diagnosis) <= 2000 and _public_case_label(missing_link[1]):
+            return diagnosis
     causes = FAILURE_CAUSES.get(code, FAILURE_CAUSES[GENERIC_CODE])
     return diagnosis if diagnosis in causes else causes[0]
 
