@@ -41,6 +41,7 @@ columns = [
   { name = "net_amount_usd", data_type = "DECIMAL(12,2)", nullable = false },
   { name = "updated_at", data_type = "TIMESTAMP", nullable = false },
   { name = "order_status_group", data_type = "STRING", nullable = false },
+  { name = "is_high_value", data_type = "BOOLEAN", nullable = false },
 ]
 
 [[tasks]]
