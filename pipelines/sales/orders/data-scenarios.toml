@@ -33,6 +33,7 @@ order_date = "2026-12-01"
 order_status = "SHIPPED"
 net_amount_usd = "150.00"
 updated_at = "2026-12-01T10:00:00Z"
+order_status_group = "CLOSED"
 
 [[scenarios.expected."bronze.orders"]]
 order_id = "ORD-N002"
@@ -41,6 +42,7 @@ order_date = "2026-12-02"
 order_status = "PENDING"
 net_amount_usd = "89.90"
 updated_at = "2026-12-02T08:15:00Z"
+order_status_group = "OPEN"
 
 [[scenarios]]
 id = "orders-edge-normalization"
@@ -71,6 +73,7 @@ order_date = "2026-12-03"
 order_status = "DELIVERED"
 net_amount_usd = "9999999999.99"
 updated_at = "2026-12-03T12:00:00Z"
+order_status_group = "CLOSED"
 
 [[scenarios.expected."bronze.orders"]]
 order_id = "ORD-E002"
@@ -79,6 +82,7 @@ order_date = "2028-02-29"
 order_status = "PENDING"
 net_amount_usd = "42.00"
 updated_at = "2026-12-31T23:59:59Z"
+order_status_group = "OPEN"
 
 [[scenarios]]
 id = "orders-duplicates"
@@ -133,6 +137,7 @@ order_date = "2026-12-04"
 order_status = "SHIPPED"
 net_amount_usd = "12.00"
 updated_at = "2026-12-04T11:00:00Z"
+order_status_group = "CLOSED"
 
 [[scenarios.expected."bronze.orders"]]
 order_id = "ORD-D002"
@@ -141,6 +146,7 @@ order_date = "2026-12-05"
 order_status = "CANCELLED"
 net_amount_usd = "25.50"
 updated_at = "2026-12-05T08:00:00Z"
+order_status_group = "CANCELLED"
 
 [[scenarios]]
 id = "orders-nulls"
@@ -191,6 +197,7 @@ order_date = "2026-12-07"
 order_status = "UNKNOWN"
 net_amount_usd = "30.00"
 updated_at = "2026-12-07T09:30:00Z"
+order_status_group = "OPEN"
 
 [[scenarios]]
 id = "orders-rejection"
@@ -269,6 +276,7 @@ order_date = "2026-12-08"
 order_status = "SHIPPED"
 net_amount_usd = "44.00"
 updated_at = "2026-12-08T10:05:00Z"
+order_status_group = "CLOSED"
 
 [[scenarios.expected."bronze.orders"]]
 order_id = "ORD-R007"
@@ -277,6 +285,7 @@ order_date = "2026-12-08"
 order_status = "PENDING"
 net_amount_usd = "45.00"
 updated_at = "2026-12-08T10:06:00Z"
+order_status_group = "OPEN"
 
 [[scenarios]]
 id = "orders-temporal-utc"
@@ -323,6 +332,7 @@ order_date = "2026-12-25"
 order_status = "PENDING"
 net_amount_usd = "60.00"
 updated_at = "2026-12-26T04:30:00Z"
+order_status_group = "OPEN"
 
 [[scenarios.expected."bronze.orders"]]
 order_id = "ORD-T002"
@@ -331,6 +341,7 @@ order_date = "2026-12-26"
 order_status = "SHIPPED"
 net_amount_usd = "61.00"
 updated_at = "2026-12-25T23:15:00Z"
+order_status_group = "CLOSED"
 
 [[scenarios.expected."bronze.orders"]]
 order_id = "ORD-T003"
@@ -339,6 +350,7 @@ order_date = "2026-12-20"
 order_status = "SHIPPED"
 net_amount_usd = "62.00"
 updated_at = "2026-12-20T11:00:00Z"
+order_status_group = "CLOSED"
 
 [[scenarios]]
 id = "orders-second-file"
@@ -377,6 +389,7 @@ order_date = "2026-12-27"
 order_status = "PENDING"
 net_amount_usd = "80.00"
 updated_at = "2026-12-27T08:00:00Z"
+order_status_group = "OPEN"
 
 [[scenarios.expected."bronze.orders"]]
 order_id = "ORD-B002"
@@ -385,3 +398,266 @@ order_date = "2026-12-27"
 order_status = "SHIPPED"
 net_amount_usd = "81.00"
 updated_at = "2026-12-27T09:30:00Z"
+order_status_group = "CLOSED"
+
+[[scenarios]]
+id = "orders-status-group"
+category = "nominal"
+description = "Cada estado reconocido se clasifica en su grupo: PENDING, CONFIRMED y el UNKNOWN por defecto en OPEN; SHIPPED y DELIVERED en CLOSED; CANCELLED en CANCELLED."
+acceptance_batch = 1
+
+[[scenarios.inputs.orders_csv]]
+order_id = "ORD-G001"
+customer_id = "CUS-G001"
+order_date = "2026-12-10"
+order_status = "PENDING"
+net_amount_usd = "101.00"
+updated_at = "2026-12-10T08:00:00Z"
+
+[[scenarios.inputs.orders_csv]]
+order_id = "ORD-G002"
+customer_id = "CUS-G002"
+order_date = "2026-12-10"
+order_status = "CONFIRMED"
+net_amount_usd = "102.00"
+updated_at = "2026-12-10T08:05:00Z"
+
+[[scenarios.inputs.orders_csv]]
+order_id = "ORD-G003"
+customer_id = "CUS-G003"
+order_date = "2026-12-10"
+order_status = "SHIPPED"
+net_amount_usd = "103.00"
+updated_at = "2026-12-10T08:10:00Z"
+
+[[scenarios.inputs.orders_csv]]
+order_id = "ORD-G004"
+customer_id = "CUS-G004"
+order_date = "2026-12-10"
+order_status = "DELIVERED"
+net_amount_usd = "104.00"
+updated_at = "2026-12-10T08:15:00Z"
+
+[[scenarios.inputs.orders_csv]]
+order_id = "ORD-G005"
+customer_id = "CUS-G005"
+order_date = "2026-12-10"
+order_status = "CANCELLED"
+net_amount_usd = "105.00"
+updated_at = "2026-12-10T08:20:00Z"
+
+[[scenarios.inputs.orders_csv]]
+order_id = "ORD-G006"
+customer_id = "CUS-G006"
+order_date = "2026-12-10"
+net_amount_usd = "106.00"
+updated_at = "2026-12-10T08:25:00Z"
+
+[[scenarios.expected."bronze.orders"]]
+order_id = "ORD-G001"
+customer_id = "CUS-G001"
+order_date = "2026-12-10"
+order_status = "PENDING"
+net_amount_usd = "101.00"
+updated_at = "2026-12-10T08:00:00Z"
+order_status_group = "OPEN"
+
+[[scenarios.expected."bronze.orders"]]
+order_id = "ORD-G002"
+customer_id = "CUS-G002"
+order_date = "2026-12-10"
+order_status = "CONFIRMED"
+net_amount_usd = "102.00"
+updated_at = "2026-12-10T08:05:00Z"
+order_status_group = "OPEN"
+
+[[scenarios.expected."bronze.orders"]]
+order_id = "ORD-G003"
+customer_id = "CUS-G003"
+order_date = "2026-12-10"
+order_status = "SHIPPED"
+net_amount_usd = "103.00"
+updated_at = "2026-12-10T08:10:00Z"
+order_status_group = "CLOSED"
+
+[[scenarios.expected."bronze.orders"]]
+order_id = "ORD-G004"
+customer_id = "CUS-G004"
+order_date = "2026-12-10"
+order_status = "DELIVERED"
+net_amount_usd = "104.00"
+updated_at = "2026-12-10T08:15:00Z"
+order_status_group = "CLOSED"
+
+[[scenarios.expected."bronze.orders"]]
+order_id = "ORD-G005"
+customer_id = "CUS-G005"
+order_date = "2026-12-10"
+order_status = "CANCELLED"
+net_amount_usd = "105.00"
+updated_at = "2026-12-10T08:20:00Z"
+order_status_group = "CANCELLED"
+
+[[scenarios.expected."bronze.orders"]]
+order_id = "ORD-G006"
+customer_id = "CUS-G006"
+order_date = "2026-12-10"
+order_status = "UNKNOWN"
+net_amount_usd = "106.00"
+updated_at = "2026-12-10T08:25:00Z"
+order_status_group = "OPEN"
+
+[[scenarios]]
+id = "orders-status-group-edge"
+category = "edge"
+description = "Un estado no reconocido se clasifica como OTHER, un estado solo con espacios pasa a UNKNOWN y OPEN, y el grupo sigue a la versión ganadora de TR-04, también en un empate de updated_at expresado con desfase."
+acceptance_batch = 1
+
+[[scenarios.inputs.orders_csv]]
+order_id = "ORD-H001"
+customer_id = "CUS-H001"
+order_date = "2026-12-11"
+order_status = "RETURNED"
+net_amount_usd = "201.00"
+updated_at = "2026-12-11T07:00:00Z"
+
+[[scenarios.inputs.orders_csv]]
+order_id = "ORD-H002"
+customer_id = "CUS-H002"
+order_date = "2026-12-11"
+order_status = "   "
+net_amount_usd = "202.00"
+updated_at = "2026-12-11T07:30:00Z"
+
+[[scenarios.inputs.orders_csv]]
+order_id = "ORD-H003"
+customer_id = "CUS-H003"
+order_date = "2026-12-11"
+order_status = "PENDING"
+net_amount_usd = "203.00"
+updated_at = "2026-12-11T10:00:00Z"
+
+[[scenarios.inputs.orders_csv]]
+order_id = "ORD-H003"
+customer_id = "CUS-H003"
+order_date = "2026-12-11"
+order_status = "CANCELLED"
+net_amount_usd = "203.00"
+updated_at = "2026-12-11T09:00:00-05:00"
+
+[[scenarios.inputs.orders_csv]]
+order_id = "ORD-H004"
+customer_id = "CUS-H004"
+order_date = "2026-12-11"
+order_status = "SHIPPED"
+net_amount_usd = "30.00"
+updated_at = "2026-12-11T12:00:00Z"
+
+[[scenarios.inputs.orders_csv]]
+order_id = "ORD-H004"
+customer_id = "CUS-H004"
+order_date = "2026-12-11"
+order_status = "ON_HOLD"
+net_amount_usd = "35.00"
+updated_at = "2026-12-11T13:00:00+01:00"
+
+[[scenarios.expected."bronze.orders"]]
+order_id = "ORD-H001"
+customer_id = "CUS-H001"
+order_date = "2026-12-11"
+order_status = "RETURNED"
+net_amount_usd = "201.00"
+updated_at = "2026-12-11T07:00:00Z"
+order_status_group = "OTHER"
+
+[[scenarios.expected."bronze.orders"]]
+order_id = "ORD-H002"
+customer_id = "CUS-H002"
+order_date = "2026-12-11"
+order_status = "UNKNOWN"
+net_amount_usd = "202.00"
+updated_at = "2026-12-11T07:30:00Z"
+order_status_group = "OPEN"
+
+[[scenarios.expected."bronze.orders"]]
+order_id = "ORD-H003"
+customer_id = "CUS-H003"
+order_date = "2026-12-11"
+order_status = "CANCELLED"
+net_amount_usd = "203.00"
+updated_at = "2026-12-11T14:00:00Z"
+order_status_group = "CANCELLED"
+
+[[scenarios.expected."bronze.orders"]]
+order_id = "ORD-H004"
+customer_id = "CUS-H004"
+order_date = "2026-12-11"
+order_status = "ON_HOLD"
+net_amount_usd = "35.00"
+updated_at = "2026-12-11T12:00:00Z"
+order_status_group = "OTHER"
+
+[[scenarios]]
+id = "orders-second-file-status-group"
+category = "nominal"
+description = "Los pedidos nuevos de un segundo archivo reciben order_status_group según su versión ganadora y se incorporan una sola vez."
+acceptance_batch = 2
+
+[[scenarios.inputs.orders_csv]]
+order_id = "ORD-B101"
+customer_id = "CUS-B101"
+order_date = "2026-12-27"
+order_status = "CANCELLED"
+net_amount_usd = "90.00"
+updated_at = "2026-12-27T10:00:00Z"
+
+[[scenarios.inputs.orders_csv]]
+order_id = "ORD-B102"
+customer_id = "CUS-B102"
+order_date = "2026-12-27"
+order_status = "BACKORDERED"
+net_amount_usd = "91.00"
+updated_at = "2026-12-27T10:30:00Z"
+
+[[scenarios.inputs.orders_csv]]
+order_id = "ORD-B103"
+customer_id = "CUS-B103"
+order_date = "2026-12-27"
+order_status = "CONFIRMED"
+net_amount_usd = "92.00"
+updated_at = "2026-12-27T11:00:00Z"
+
+[[scenarios.inputs.orders_csv]]
+order_id = "ORD-B103"
+customer_id = "CUS-B103"
+order_date = "2026-12-27"
+order_status = "DELIVERED"
+net_amount_usd = "92.00"
+updated_at = "2026-12-27T12:00:00Z"
+
+[[scenarios.expected."bronze.orders"]]
+order_id = "ORD-B101"
+customer_id = "CUS-B101"
+order_date = "2026-12-27"
+order_status = "CANCELLED"
+net_amount_usd = "90.00"
+updated_at = "2026-12-27T10:00:00Z"
+order_status_group = "CANCELLED"
+
+[[scenarios.expected."bronze.orders"]]
+order_id = "ORD-B102"
+customer_id = "CUS-B102"
+order_date = "2026-12-27"
+order_status = "BACKORDERED"
+net_amount_usd = "91.00"
+updated_at = "2026-12-27T10:30:00Z"
+order_status_group = "OTHER"
+
+[[scenarios.expected."bronze.orders"]]
+order_id = "ORD-B103"
+customer_id = "CUS-B103"
+order_date = "2026-12-27"
+order_status = "DELIVERED"
+net_amount_usd = "92.00"
+updated_at = "2026-12-27T12:00:00Z"
+order_status_group = "CLOSED"
