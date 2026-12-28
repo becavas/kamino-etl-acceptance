@@ -36,12 +36,15 @@ jobs:
           # Vacío o con varias líneas: no hay un ancestro único.
           case "$merge_base" in ''|*[!0-9a-f]*) unavailable ;; esac
           status=0
-          git diff --exit-code "$merge_base" "$EXPECTED_SHA" -- scripts schemas .github pyproject.toml uv.lock databricks.yml openspec/config.yaml tools/openspec || status=$?
+          git diff --exit-code "$merge_base" "$EXPECTED_SHA" -- scripts schemas .github pyproject.toml uv.lock databricks.yml openspec/config.yaml tools/openspec kamino-ci-manifest.json || status=$?
           case "$status" in
             0) ;;
             1) echo "changed=true" >> "$GITHUB_OUTPUT"; exit 1 ;;
             *) unavailable ;;
           esac
+      - name: Verificar manifiesto del CI
+        id: ci_manifest
+        run: python3 scripts/verify_ci_manifest.py
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: '0.13.9'
@@ -75,6 +78,7 @@ jobs:
         env:
           CONFIG_CHANGED: ${{ steps.ci_config.outputs.changed }}
           MERGE_BASE_UNAVAILABLE: ${{ steps.ci_config.outputs.merge_base_unavailable }}
+          MANIFEST_FAILED: ${{ steps.ci_manifest.outcome == 'failure' }}
         run: |
           mkdir -p artifacts
           jq --null-input --arg stage ci_pr1 '
@@ -85,6 +89,8 @@ jobs:
                 {error_code: "ci_config_changed", diagnosis: "La PR modifica la configuración protegida del CI.", failed_operation: "ci_config_check"}
               elif env.MERGE_BASE_UNAVAILABLE == "true" then
                 {error_code: "ci_merge_base_unavailable", diagnosis: "No se pudo comparar la PR desde una base común única.", failed_operation: "ci_config_check"}
+              elif env.MANIFEST_FAILED == "true" then
+                {error_code: "ci_manifest_mismatch", diagnosis: "Los archivos gestionados del CI no coinciden con la versión distribuida.", failed_operation: "ci_config_check"}
               else
                 {error_code: "environment_setup_failed", diagnosis: "La preparación del entorno no terminó; revisar el run.", failed_operation: "environment_setup"}
               end)

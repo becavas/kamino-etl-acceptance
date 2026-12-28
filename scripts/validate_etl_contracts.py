@@ -44,6 +44,50 @@ SCENARIO_VALUE_ERROR = (
     "Un escenario contiene columnas desconocidas, nulos obligatorios o valores inválidos."
 )
 CSV_SYNTAX_ERROR = "Un archivo CSV de aceptación tiene cabecera, columnas o sintaxis inválidas."
+NON_ADDITIVE_SCHEMA = "Una salida incremental solo admite añadir columnas al esquema entregado."
+MISSING_CHANGE_BASELINE = "No se pudo recuperar el contrato entregado antes de la propuesta."
+
+
+def before_proposal(root, integrated, change):
+    """Resuelve el padre anterior a la PR 1, tanto en squash como en merge commit."""
+    folder = f"openspec/changes/{change}"
+    result = run_command(
+        ["git", "log", "--first-parent", "--format=%H %P", integrated, "--", folder], root
+    )
+    commits = result.stdout.splitlines()
+    if not result.returncode and commits and len(parents := commits[-1].split()) >= 2:
+        return parents[1]
+    return None
+
+
+def output_schemas(package):
+    """Indexa las columnas por salida y nombre, sin depender del orden del DDL."""
+    return {
+        item["table"]: {column["name"]: column for column in item["columns"]}
+        for item in package["outputs"]
+    }
+
+
+def incremental_schema_changes(previous, package):
+    """Identifica las salidas incrementales con columnas nuevas y rechaza otros cambios."""
+    if package.get("rerun", {}).get("mode") != "incremental_merge":
+        return set()
+    earlier, current = output_schemas(previous), output_schemas(package)
+    if earlier.keys() != current.keys() or any(
+        any(current[name].get(column) != field for column, field in fields.items())
+        for name, fields in earlier.items()
+    ):
+        raise ToolError("output_contract_violation", NON_ADDITIVE_SCHEMA)
+    return {name for name in current if current[name] != earlier[name]}
+
+
+def delivered_package(root, reference, prefix):
+    """Lee el contrato entregado desde la referencia Git de confianza."""
+    if reference is not None:
+        result = run_command(["git", "show", f"{reference}:{prefix}/package.toml"], root)
+        if not result.returncode:
+            return tomllib.loads(result.stdout)
+    raise ToolError("output_contract_violation", MISSING_CHANGE_BASELINE)
 
 
 def parse_tasks(text):
@@ -535,6 +579,7 @@ def validate_change_preservation(root, base_ref, domain, unit, change, schemas=N
     if tasks(base_package) != tasks(package):
         raise ToolError("output_contract_violation", structure_error)
     validate_package(package, schemas)
+    incremental_schema_changes(base_package, package)
     if render_names_block(base_package) != render_names_block(package):
         raise ToolError("output_contract_violation", "El bloque de nombres generado fue alterado.")
     if render_job_resource(base_package) != render_job_resource(package):

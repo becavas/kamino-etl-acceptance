@@ -7,7 +7,6 @@ import re
 import sys
 from pathlib import Path
 
-from capture_bundle import MAX_BODY_BYTES, read_body, write_bundle
 from emit_evidence import (
     ToolError,
     cli_entry,
@@ -16,7 +15,6 @@ from emit_evidence import (
     utc_now,
     write_json,
 )
-from masking import mask_text
 
 # Huella de cada instantánea escrita en este proceso; el arnés la coteja antes de subirla.
 SNAPSHOTS = {}
@@ -25,6 +23,9 @@ OPEN_SPEC_VERSION = "2.4.1"
 
 
 def _snapshot(root, step, change, output, role, validated):
+    from capture_bundle import MAX_BODY_BYTES, read_body, write_bundle
+    from masking import mask_text
+
     substep = "openspec_propose" if step == "propose" else "openspec_archive"
     metadata = {"substep": substep, "change": change, "validated": validated}
     try:

@@ -261,7 +261,7 @@
       "minLength": 1,
       "maxLength": 40,
       "pattern": "^[0-9a-f]{40}$",
-      "description": "Commit local del árbol efectivamente probado."
+      "description": "Commit del árbol efectivamente probado, incluido el commit de la rama de producto en ci_pr2."
     },
     "tested_unit_sha256": {
       "type": "string",
@@ -317,7 +317,10 @@
                 "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
               },
               "type": {
-                "enum": ["deduplication", "tie_break", "test_selection", "diagnosis", "other"]
+                "enum": [
+                  "deduplication", "tie_break", "test_selection", "diagnosis", "execution_design",
+                  "incremental_loading", "data_validation", "contract_mapping", "other"
+                ]
               },
               "rule": {
                 "type": ["string", "null"],
@@ -1402,7 +1405,7 @@
                 "pattern": "^(bronze|silver|gold|quarantine|metrics)\\.[a-z][a-z0-9_]*$"
               },
               "empty_window": {
-                "const": true
+                "type": "boolean"
               },
               "status": {
                 "const": "planned"

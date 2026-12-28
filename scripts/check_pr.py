@@ -17,8 +17,16 @@ from emit_evidence import (
 )
 from run_openspec_step import run_openspec
 from run_quality_gates import run_quality
-from unit_names import verify_job_resource, verify_names_blocks, verify_publication_blocks
+from unit_names import (
+    validate_migration_calls,
+    verify_job_resource,
+    verify_names_blocks,
+    verify_publication_blocks,
+)
 from validate_etl_contracts import (
+    before_proposal,
+    delivered_package,
+    incremental_schema_changes,
     validate_acceptance_csv,
     validate_change_preservation,
     validate_contracts,
@@ -69,14 +77,23 @@ def check(root, branch, base, name):
     if phase == "proposal":
         validate_change_preservation(root, merge_base, domain, unit, change)
     if phase == "product":
-        directory = root / unit_path(domain, unit)
+        prefix = unit_path(domain, unit)
+        directory = root / prefix
         package = load_document(directory / "package.toml")
         scenarios = load_document(directory / "data-scenarios.toml")
         mapping = load_document(directory / "scenario-map.toml")
         validate_scenario_map(package, scenarios, mapping)
         verify_names_blocks(root, domain, unit, package)
         # Una unidad entregada antes de este bloque lo recibe en su próximo cambio de producto.
-        verify_publication_blocks(root, unit_path(domain, unit), package)
+        verify_publication_blocks(root, prefix, package)
+        if (
+            change.startswith("update-")
+            and package.get("rerun", {}).get("mode") == "incremental_merge"
+        ):
+            reference = before_proposal(root, merge_base, change)
+            previous = delivered_package(root, reference, prefix)
+            outputs = incremental_schema_changes(previous, package)
+            validate_migration_calls(root, prefix, package, outputs)
         verify_job_resource(root, domain, unit, package)
     return result
 
