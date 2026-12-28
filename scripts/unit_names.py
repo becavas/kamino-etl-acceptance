@@ -1,9 +1,12 @@
-"""Genera y comprueba byte a byte el bloque de nombres y el recurso del bundle."""
+"""Genera y valida los bloques de los puntos de entrada ETL y el recurso del bundle."""
 
 import argparse
+import ast
 import graphlib
 import heapq
+import itertools
 import json
+import math
 import re
 import sys
 from pathlib import Path
@@ -15,6 +18,15 @@ from emit_evidence import (
     safe_path,
     unit_path,
 )
+
+MISSING_MIGRATION = (
+    "LG-05: llama a migrate_output desde main() para cada salida cambiada antes del MERGE."
+)
+REDEFINED_MIGRATION = "LG-05: el código redefine migrate_output u OUTPUT_SCHEMAS."
+# Marca de un fragmento que no se puede leer en el código.
+UNKNOWN = "§"
+FUNCTION = ast.FunctionDef | ast.AsyncFunctionDef
+DICT_MUTATORS = {"update", "clear", "pop", "popitem", "setdefault"}
 
 START_MARKER = "# >>> factory:names"
 END_MARKER = "# <<< factory:names"
@@ -176,6 +188,86 @@ _PUBLISH_FUNCTION = (
     print(f"LG-01 {name}: finalizó la ventana vacía de migración.", flush=True)"""
 )
 
+_MIGRATE_FUNCTION = '''def migrate_output(spark, arguments, name, backfill):
+    """Crea la salida o completa una migración aditiva antes del MERGE."""
+    columns = OUTPUT_SCHEMAS[name]
+    target = output_table(arguments, name)
+    expected = {column: (kind.lower(), nullable) for column, kind, nullable in columns}
+    if not spark.catalog.tableExists(target):
+        ddl = ", ".join(
+            f"`{column}` {kind}" + ("" if nullable else " NOT NULL")
+            for column, kind, nullable in columns
+        )
+        spark.sql(f"CREATE TABLE {target} ({ddl}) USING DELTA")  # noqa: S608
+        return
+
+    detail = spark.sql(f"DESCRIBE DETAIL {target}").first()
+    if detail["format"] != "delta":
+        raise ValueError(f"La salida {name} debe ser una tabla Delta.")
+    property_name = "factory.pendingBackfill"
+    marker = detail["properties"].get(property_name, "")
+    pending = set(marker.split(",")) if marker else set()
+    current = {
+        field.name: (field.dataType, field.nullable) for field in spark.catalog.listColumns(target)
+    }
+    incompatible = (current.keys() | pending) - expected.keys()
+    for column in current.keys() & expected.keys():
+        kind, nullable = current[column]
+        resuming = column in pending and nullable and (kind, False) == expected[column]
+        if current[column] != expected[column] and not resuming:
+            incompatible.add(column)
+    if incompatible:
+        names = ", ".join(sorted(incompatible))
+        raise ValueError(f"{name}: cambio de esquema no aditivo en {names}.")
+    missing = expected.keys() - current.keys()
+    remaining = pending | missing
+    if not remaining:
+        return
+    if any(
+        not isinstance(backfill.get(column), str) or not backfill[column].strip()
+        for column in remaining
+    ):
+        raise ValueError(f"{name}: falta una expresión de relleno para una columna pendiente.")
+
+    history = f"DESCRIBE HISTORY {target} LIMIT 1"
+    previous = spark.sql(history).first()["version"]
+    print(f"{name}: versión Delta anterior al intento de migración: {previous}.", flush=True)
+    if remaining != pending:
+        # Persiste la intención antes del DDL, incluso si el esquema final admite nulos.
+        marker = ",".join(sorted(remaining))
+        spark.sql(f"ALTER TABLE {target} SET TBLPROPERTIES ('{property_name}' = '{marker}')")
+    if missing:
+        additions = ", ".join(
+            f"`{column}` {kind}" for column, kind, _ in columns if column in missing
+        )
+        spark.sql(f"ALTER TABLE {target} ADD COLUMNS ({additions})")
+
+    for column in expected:
+        if column not in remaining:
+            continue
+        kind, nullable = expected[column]
+        quoted = f"`{column}`"
+        if current.get(column) == (kind, False):
+            print(f"{name}.{column}: 0 filas rellenadas en este intento.", flush=True)
+            continue
+        nulls = f"{quoted} IS NULL"
+        expression = f"CAST(({backfill[column]}) AS {kind})"
+        predicate = f"{nulls} AND {expression} IS NOT NULL"
+        rows = 0
+        if spark.table(target).where(predicate).take(1):
+            spark.sql(
+                f"UPDATE {target} SET {quoted} = {expression} WHERE {predicate}"  # noqa: S608
+            )
+            metrics = spark.sql(history).first()["operationMetrics"] or {}
+            rows = metrics.get("numUpdatedRows", "por confirmar")
+        print(f"{name}.{column}: {rows} filas rellenadas en este intento.", flush=True)
+        if not nullable:
+            if spark.table(target).where(nulls).take(1):
+                raise ValueError(f"{name}.{column}: quedan nulos después del relleno.")
+            spark.sql(f"ALTER TABLE {target} ALTER COLUMN {quoted} SET NOT NULL")
+    spark.sql(f"ALTER TABLE {target} UNSET TBLPROPERTIES ('{property_name}')")
+    print(f"{name}: migración aditiva completada.", flush=True)'''
+
 
 def _format_dict(name, items):
     pairs = [f"{json.dumps(key)}: {json.dumps(value)}" for key, value in items]
@@ -260,8 +352,14 @@ def render_names_block(package):
 
 
 def render_publication_block(package, task):
-    """Genera la publicación para las salidas asignadas a una tarea de reescritura."""
-    if package["schema_version"] != "0.2" or package["rerun"]["mode"] != "idempotent_overwrite":
+    """Genera el bloque de escritura de las salidas asignadas a la tarea."""
+    if package["schema_version"] != "0.2":
+        return ""
+    function = {
+        "idempotent_overwrite": _PUBLISH_FUNCTION,
+        "incremental_merge": _MIGRATE_FUNCTION,
+    }.get(package["rerun"]["mode"])
+    if function is None:
         return ""
     outputs = {item["table"]: item["columns"] for item in package["outputs"]}
     entries = []
@@ -281,7 +379,7 @@ def render_publication_block(package, task):
             "# Generado desde package.toml. No editar: se compara byte a byte.",
             schemas,
             "\n",
-            _PUBLISH_FUNCTION,
+            function,
             "\n",
             PUBLICATION_END,
         )
@@ -520,6 +618,305 @@ def verify_job_resource(root, domain, unit, package=None):
         raise ToolError(
             "output_contract_violation", "El recurso del bundle no coincide con el contrato."
         )
+
+
+def scoped_sources(root, prefix, package=None, outputs=None):
+    """Recorre `src/` sin los puntos de entrada que solo escriben salidas ajenas a la regla.
+
+    Un módulo compartido o una tarea sin salidas no se puede atribuir a una tabla concreta:
+    se revisa siempre, porque podría escribir en cualquiera.
+    """
+    written = {}
+    if outputs is not None:
+        for task in package.get("tasks", []):
+            path = safe_path(root, f"{prefix}/{task['entrypoint']}")
+            written.setdefault(path, set()).update(task["outputs"])
+    for path in sorted(safe_path(root, f"{prefix}/src").rglob("*.py")):
+        safe_path(root, path.relative_to(root).as_posix())
+        if not written.get(path) or not written[path].isdisjoint(outputs):
+            yield path
+
+
+class GuidelineViolationError(ToolError):
+    """Acompaña el diagnóstico cerrado con su localización de código."""
+
+    def __init__(self, cause, path, line):
+        """Guarda la ruta relativa y la línea sin copiar el código ETL."""
+        super().__init__("output_contract_violation", cause)
+        self.location = {"file": path.as_posix(), "line": line}
+
+
+def block_line_range(content, block):
+    """Localiza las líneas que ocupa un bloque generado."""
+    start = content.count("\n", 0, content.index(block)) + 1
+    return range(start, start + block.count("\n") + 1)
+
+
+def source_trees(root, prefix, package, outputs=None):
+    """Excluye solo las líneas de los bloques generados que coinciden con el contrato."""
+    blocks = verify_publication_blocks(root, prefix, package)
+    names_paths = {
+        safe_path(root, f"{prefix}/{task['entrypoint']}") for task in package.get("tasks", [])
+    }
+    for path in scoped_sources(root, prefix, package, outputs):
+        content = path.read_text(encoding="utf-8")
+        try:
+            tree = ast.parse(content)
+        except SyntaxError:
+            continue  # Ruff registra la sintaxis en la puerta normal.
+        exempt = []
+        if path in blocks:
+            exempt.append(block_line_range(content, blocks[path]))
+        if path in names_paths:
+            exempt.append(block_line_range(content, extract_names_block(content)))
+        yield path.relative_to(root), tree, exempt
+
+
+def outside_generated(node, exempt):
+    """Indica si el nodo se extiende fuera de los bloques generados."""
+    return not any(node.lineno in lines and node.end_lineno in lines for lines in exempt)
+
+
+def receiver_names(node):
+    """Nombres de la cadena a la que se aplica un método, como `df.write` o `sf`."""
+    names = set()
+    while isinstance(node, ast.Call | ast.Attribute):
+        if isinstance(node, ast.Attribute):
+            names.add(node.attr)
+            node = node.value
+        else:
+            node = node.func
+    if isinstance(node, ast.Name):
+        names.add(node.id)
+    return names
+
+
+def _scope_nodes(scope):
+    """Nodos de un módulo o una función, sin entrar en las funciones que define."""
+    pending = list(ast.iter_child_nodes(scope))
+    while pending:
+        node = pending.pop()
+        yield node
+        if not isinstance(node, FUNCTION):
+            pending.extend(ast.iter_child_nodes(node))
+
+
+def _bindings(scope):
+    """Valores que recibe cada variable de un ámbito, con None para los que no se pueden leer."""
+    values, known = {}, set()
+    for node in _scope_nodes(scope):
+        if isinstance(node, ast.Assign):
+            targets, value = node.targets, node.value
+        elif isinstance(node, ast.AnnAssign | ast.NamedExpr) and node.value:
+            targets, value = [node.target], node.value
+        elif isinstance(node, ast.For | ast.comprehension):
+            targets, value = [node.target], node.iter
+        elif isinstance(node, ast.arg):
+            values.setdefault(node.arg, []).append(None)
+            continue
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store) and node not in known:
+            values.setdefault(node.id, []).append(None)
+            continue
+        else:
+            continue
+        for target in targets:
+            if isinstance(target, ast.Name):
+                known.add(target)
+                values.setdefault(target.id, []).append(value)
+    return values
+
+
+def source_calls(tree, exempt):
+    """Llamadas del código ETL en orden, con sus variables visibles y su ámbito."""
+    module, calls = _bindings(tree), []
+    for scope in [tree, *(node for node in ast.walk(tree) if isinstance(node, FUNCTION))]:
+        assigned = module if scope is tree else module | _bindings(scope)
+        calls.extend(
+            (node, assigned, scope)
+            for node in _scope_nodes(scope)
+            if isinstance(node, ast.Call) and outside_generated(node, exempt)
+        )
+    return sorted(calls, key=lambda item: (item[0].lineno, item[0].col_offset))
+
+
+def call_argument(call, position, names):
+    """Argumento de una llamada por posición o por nombre, o None si falta."""
+    if len(call.args) > position:
+        return call.args[position]
+    return next((item.value for item in call.keywords if item.arg in names), None)
+
+
+def _combine(parts):
+    """Concatena las alternativas de cada parte; con demasiadas, las da por desconocidas."""
+    if math.prod(map(len, parts)) > 64:
+        parts = [part if len(part) == 1 else {UNKNOWN} for part in parts]
+    return {"".join(texts) for texts in itertools.product(*parts)}
+
+
+def possible_texts(node, assigned, seen=frozenset()):
+    """Textos que puede tomar una expresión; lo que no se puede leer queda como `UNKNOWN`."""
+
+    def texts(part):
+        return possible_texts(part, assigned, seen)
+
+    if isinstance(node, ast.Constant):
+        return {str(node.value)}
+    if isinstance(node, ast.JoinedStr):
+        return _combine(
+            [
+                texts(part.value if isinstance(part, ast.FormattedValue) else part)
+                for part in node.values
+            ]
+        )
+    if isinstance(node, ast.Name) and node.id not in seen:
+        seen = seen | {node.id}
+        values = assigned.get(node.id, [None])
+        return {text for value in values for text in texts(value)}
+    if isinstance(node, ast.Tuple | ast.List | ast.Set) and node.elts:
+        return {text for item in node.elts for text in texts(item)}
+    if isinstance(node, ast.IfExp):
+        return texts(node.body) | texts(node.orelse)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        return _combine([texts(node.left), texts(node.right)])
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mod):
+        return {re.sub(r"%(?:\(\w+\))?[a-z]", UNKNOWN, text) for text in texts(node.left)}
+    if isinstance(node, ast.Call):
+        method = getattr(node.func, "attr", getattr(node.func, "id", ""))
+        if method == "output_table":
+            # El nombre físico termina en el lógico cuando no hay expediente.
+            return _combine([{f"{UNKNOWN}."}, texts(call_argument(node, 1, {"name"}))])
+        if method in {"dedent", "cleandoc"}:
+            return texts(call_argument(node, 0, {"text", "doc"}))
+        if isinstance(node.func, ast.Attribute):
+            if method == "format":
+                return {re.sub(r"\{[^{}]*\}", UNKNOWN, text) for text in texts(node.func.value)}
+            if method in {"strip", "lstrip", "rstrip", "upper", "lower"} and not node.args:
+                return texts(node.func.value)
+            if method == "join" and node.args and isinstance(node.args[0], ast.Tuple | ast.List):
+                parts = []
+                for item in node.args[0].elts:
+                    parts.extend((texts(node.func.value), texts(item)))
+                return _combine(parts[1:])
+    return {UNKNOWN}
+
+
+def redefines_names(node, names):
+    """Reconoce una asignación, definición, importación o mutación de los nombres generados."""
+    if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+        return node.name in names
+    if isinstance(node, ast.Import | ast.ImportFrom):
+        return any((alias.asname or alias.name) in names for alias in node.names)
+    if isinstance(node, ast.arg):
+        return node.arg in names
+    if isinstance(node, ast.Name):
+        return node.id in names and not isinstance(node.ctx, ast.Load)
+    if isinstance(node, ast.Subscript):
+        changed = not isinstance(node.ctx, ast.Load)
+        return changed and bool(receiver_names(node.value) & names)
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr in DICT_MUTATORS
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id in names
+    )
+
+
+def reachable_functions(tree, names=("main",)):
+    """Funciones alcanzables desde los nombres indicados en el mismo archivo."""
+    definitions = {}
+    for node in ast.walk(tree):
+        if isinstance(node, FUNCTION):
+            definitions.setdefault(node.name, []).append(node)
+        elif isinstance(node, ast.ClassDef):
+            methods = [child for child in ast.walk(node) if isinstance(child, FUNCTION)]
+            definitions.setdefault(node.name, []).extend(methods)
+    reached = set()
+    pending = [function for name in names for function in definitions.get(name, [])]
+    while pending:
+        function = pending.pop()
+        if function in reached:
+            continue
+        reached.add(function)
+        for node in _scope_nodes(function):
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+                pending.extend(definitions.get(node.id, []))
+    return reached
+
+
+def _merge_call(call, assigned):
+    if not isinstance(call.func, ast.Attribute):
+        return False
+    if call.func.attr == "merge":
+        return True
+    return call.func.attr == "sql" and any(
+        re.search(r"\bMERGE\s+(?:WITH\s+SCHEMA\s+EVOLUTION\s+)?INTO\b", text, re.IGNORECASE)
+        for text in possible_texts(call_argument(call, 0, {"sqlQuery"}), assigned)
+    )
+
+
+def validate_migration_calls(root, prefix, package, outputs):
+    """Exige migrar cada salida cambiada desde main antes de los MERGE de la tarea."""
+    if not outputs:
+        return
+    required = {
+        f"{prefix}/{task['entrypoint']}": outputs.intersection(task["outputs"])
+        for task in package["tasks"]
+        if outputs.intersection(task["outputs"])
+    }
+    for path, tree, exempt in source_trees(root, prefix, package, outputs):
+        pending = required.pop(path.as_posix(), None)
+        if not pending:
+            continue
+        protected = {"migrate_output", "OUTPUT_SCHEMAS"}
+        for node in ast.walk(tree):
+            if (
+                hasattr(node, "lineno")
+                and outside_generated(node, exempt)
+                and redefines_names(node, protected)
+            ):
+                raise GuidelineViolationError(REDEFINED_MIGRATION, path, node.lineno)
+        mains = [
+            node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "main"
+        ]
+        if len(mains) != 1:
+            raise GuidelineViolationError(MISSING_MIGRATION, path, 1)
+        main = mains[0]
+        merges = [
+            (call, scope)
+            for call, assigned, scope in source_calls(tree, exempt)
+            if _merge_call(call, assigned)
+        ]
+        for statement in main.body:
+            names = {node.id for node in ast.walk(statement) if isinstance(node, ast.Name)}
+            reached = reachable_functions(tree, names)
+            if isinstance(statement, ast.Return | ast.Raise) or any(
+                scope in reached
+                or (
+                    scope is main
+                    and call.lineno in range(statement.lineno, statement.end_lineno + 1)
+                )
+                for call, scope in merges
+            ):
+                break
+            call = statement.value if isinstance(statement, ast.Expr) else None
+            if (
+                isinstance(call, ast.Call)
+                and isinstance(call.func, ast.Name)
+                and call.func.id == "migrate_output"
+                and len(call.args) == 4
+                and not call.keywords
+                and not any(isinstance(arg, ast.Starred) for arg in call.args)
+                and isinstance(call.args[2], ast.Constant)
+                and isinstance(call.args[2].value, str)
+            ):
+                pending.discard(call.args[2].value)
+            if not pending:
+                break
+        if pending:
+            raise GuidelineViolationError(MISSING_MIGRATION, path, main.lineno)
+    if required:
+        raise ToolError("output_contract_violation", MISSING_MIGRATION)
 
 
 def main():

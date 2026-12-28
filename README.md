@@ -10,9 +10,23 @@ Los dos CI copian `tools/openspec/package.json` y `package-lock.json` a `$RUNNER
 `ci-pr2.yml` descarga los JAR de Delta de Maven Central, los comprueba por SHA-256 y los pasa a las
 pruebas con `ETL_DELTA_JARS`.
 
-Los diez programas de `scripts/` son autónomos y explican su interfaz mediante `--help`.
-`emit_evidence.py` también aloja las utilidades comunes para no duplicarlas.
-`table_names.py` no es un programa: es el módulo con la regla de longitud de los nombres físicos de tabla, compartido por los validadores.
+`scripts/` contiene 12 archivos Python. Once son programas con interfaz `--help`.
+
+| Archivo | Función |
+| --- | --- |
+| `check_pr.py` | Ejecuta las comprobaciones de PR 1 y PR 2. |
+| `deploy_databricks_bundle.py` | Despliega el bundle y ejecuta el Job aprobado. |
+| `emit_evidence.py` | Ensambla la evidencia y aloja utilidades comunes. |
+| `load_acceptance_dataset.py` | Carga los datos de aceptación en DEV. |
+| `run_openspec_step.py` | Valida o archiva cambios de OpenSpec. |
+| `run_quality_gates.py` | Ejecuta los controles de calidad. |
+| `table_names.py` | Proporciona la regla de nombres físicos de tabla como módulo compartido. |
+| `unit_names.py` | Comprueba bloques generados, llamadas de migración y recursos del bundle. |
+| `validate_etl_contracts.py` | Valida contratos, escenarios y archivos CSV de aceptación. |
+| `validate_lane.py` | Comprueba las rutas y contenidos permitidos en cada PR. |
+| `verify_ci_manifest.py` | Coteja los archivos gestionados con el manifiesto de distribución. |
+| `verify_data_except_all.py` | Contrasta las filas resultantes con las esperadas. |
+
 Los contratos se validan con los cinco esquemas versionados en `schemas/`.
 Las tareas Markdown comienzan con `change: <change>` y `unit: <unit>` y contienen las seis
 secciones: Contexto, Rutas permitidas, Rutas prohibidas, Pruebas requeridas, Implementación
@@ -26,7 +40,24 @@ propuesta. PR 2 admite los carriles del producto y no permite cambiar los contra
 El control de cada agente y las huellas los comprueba la fábrica antes de abrir la PR.
 
 Los workflows impiden cambios a sus propios programas, esquemas, dependencias y configuración.
-Actualizar esos archivos exige una PR de mantenimiento revisada mediante otro procedimiento.
+Ambos comprueban también el SHA-256 de los 29 archivos gestionados de la plantilla, incluido
+este README. El log señala las rutas que faltan o difieren. El manifiesto queda protegido por
+el control del diff y se excluye de su propia lista de huellas.
+
+Actualizar el CI exige una PR de mantenimiento revisada mediante otro procedimiento. Copia
+`templates/etl-ci` desde el commit de origen aprobado de la fábrica y reemplaza el manifiesto
+del repositorio ETL con la salida de este comando, ejecutado desde la fábrica:
+
+```sh
+python3 tools/factory/build_ci_manifest.py COMMIT_ORIGEN > /ruta/al/repo-etl/kamino-ci-manifest.json
+```
+
+El generador lee el contenido del commit. El valor `REPLACE_WITH_FACTORY_COMMIT` identifica el
+manifiesto del semillero y el CI exige sustituirlo por el SHA antes de distribuirlo.
+Desde el repositorio ETL, `python3 scripts/verify_ci_manifest.py` comprueba la copia antes de
+abrir la PR de mantenimiento. Al editar el semillero en la fábrica, genera de nuevo sus
+huellas con `python3 tools/factory/build_ci_manifest.py --working-tree > templates/etl-ci/kamino-ci-manifest.json`.
+
 Las pruebas usan un almacén local vacío. Al terminar, otro proceso revisa qué tablas y archivos se
 crearon y rechaza los que no estén declarados en `package.toml`. No es un aislamiento frente a
 código hostil que escriba en rutas absolutas: eso depende de los permisos del entorno.

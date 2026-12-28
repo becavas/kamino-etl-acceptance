@@ -169,10 +169,18 @@ FAILURE_CAUSES = {
     "agent_failed": ("El agente no terminó su trabajo; revisar el run.",),
     "ci_config_changed": ("La PR modifica la configuración protegida del CI.",),
     "ci_merge_base_unavailable": ("No se pudo comparar la PR desde una base común única.",),
+    "ci_manifest_mismatch": (
+        "Los archivos gestionados del CI no coinciden con la versión distribuida.",
+    ),
     "commit_mismatch": (
         "El commit no coincide con el aprobado.",
         "El checkout no coincide con el despacho.",
         "El commit esperado no es un SHA completo.",
+        "El SHA de la unidad no es válido.",
+        "No se pudo resolver la unidad en el commit.",
+        "El commit no contiene la unidad.",
+        "El commit probado no coincide con el de la PR.",
+        "No se pudo leer la unidad en el commit.",
         "El commit no es el merge de una PR de la unidad en la rama por defecto.",
         "El producto no deriva del SHA esperado.",
         "HEAD o el árbol de trabajo difieren del commit aprobado.",
@@ -319,6 +327,7 @@ FAILURE_CAUSES = {
         "Una tabla no tiene nombre lógico de dos niveles.",
     ),
     "lane_violation": (
+        "La unidad contiene una entrada no regular.",
         "Hay cambios fuera del carril autorizado.",
         "Cambio de PR inválido.",
         "El diff contiene archivos fuera del carril.",
@@ -363,6 +372,10 @@ FAILURE_CAUSES = {
         "El control no puede leer una sentencia SQL en el código para clasificarla.",
         "LG-01: el código redefine publish_output u OUTPUT_SCHEMAS.",
         "LG-02: sentencia SQL ajena a DDL fuera del bloque generado.",
+        "LG-05: llama a migrate_output desde main() para cada salida cambiada antes del MERGE.",
+        "LG-05: el código redefine migrate_output u OUTPUT_SCHEMAS.",
+        "Una salida incremental solo admite añadir columnas al esquema entregado.",
+        "No se pudo recuperar el contrato entregado antes de la propuesta.",
         "El código escribió fuera de las tablas declaradas.",
         "El código ETL contiene una referencia literal a un catálogo.",
         "El modelo ETL no coincide con el ratificado.",
@@ -748,14 +761,14 @@ def fingerprint(files):
 
 
 def committed_unit_fingerprint(root, commit, prefix):
-    """Usa los blobs versionados del SHA desplegado, con la misma huella del arnés."""
+    """Usa los blobs versionados del commit, con la misma huella del arnés."""
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
-        raise ToolError("commit_mismatch", "El SHA desplegado no es válido.")
+        raise ToolError("commit_mismatch", "El SHA de la unidad no es válido.")
     listing = run_command(
         ["git", "--literal-pathspecs", "ls-tree", "-r", "-z", commit, "--", prefix], root
     )
     if listing.returncode:
-        raise ToolError("commit_mismatch", "No se pudo resolver la unidad desplegada.")
+        raise ToolError("commit_mismatch", "No se pudo resolver la unidad en el commit.")
     files = {}
     for entry in listing.stdout.rstrip("\x00").split("\x00") if listing.stdout else ():
         meta, path = entry.split("\t", 1)
@@ -763,9 +776,7 @@ def committed_unit_fingerprint(root, commit, prefix):
         if is_cache(path):
             continue
         if kind != "blob" or mode not in {"100644", "100755"}:
-            raise ToolError(
-                "lane_violation", "La unidad desplegada contiene una entrada no regular."
-            )
+            raise ToolError("lane_violation", "La unidad contiene una entrada no regular.")
         blob = subprocess.run(  # noqa: S603
             ["git", "cat-file", "blob", oid],  # noqa: S607
             cwd=root,
@@ -774,10 +785,10 @@ def committed_unit_fingerprint(root, commit, prefix):
             timeout=15,
         )
         if blob.returncode:
-            raise ToolError("commit_mismatch", "No se pudo leer la unidad desplegada.")
+            raise ToolError("commit_mismatch", "No se pudo leer la unidad en el commit.")
         files[path] = blob.stdout
     if not files:
-        raise ToolError("commit_mismatch", "El commit desplegado no contiene la unidad.")
+        raise ToolError("commit_mismatch", "El commit no contiene la unidad.")
     return fingerprint(files)
 
 
@@ -1028,7 +1039,30 @@ def public_text(value):
     return result
 
 
-def assemble_evidence(value, fragments=(), schemas=None):
+def _record_pr2_tested_unit(value, branch):
+    suites = [suite for suite in value.get("test_results", []) if suite["suite"] == "pytest"]
+    if not suites:
+        return
+    parts = branch.split("/")
+    if len(parts) != 4 or parts[0] != "product":
+        raise ToolError("lane_violation", "Rama de PR inválida.")
+    root = Path.cwd()
+    expected = value["commit_sha"]
+    head = run_command(["git", "rev-parse", "HEAD"], root)
+    if head.returncode or head.stdout.strip() != expected:
+        raise ToolError("commit_mismatch", "El commit probado no coincide con el de la PR.")
+    try:
+        value["tested_unit_sha256"] = committed_unit_fingerprint(
+            root, expected, unit_path(parts[1], parts[2])
+        )
+    except subprocess.TimeoutExpired as error:
+        raise ToolError("commit_mismatch", "No se pudo leer la unidad en el commit.") from error
+    value["tested_commit_sha"] = expected
+    for suite in suites:
+        suite["commit_sha"] = expected
+
+
+def assemble_evidence(value, fragments=(), schemas=None, *, tested_pr_branch=None):
     """Une fragmentos de resultados y valida el artefacto final saneado."""
     value = copy.deepcopy(value)
     for fragment in fragments:
@@ -1059,6 +1093,8 @@ def assemble_evidence(value, fragments=(), schemas=None):
     if value.get("error_code") is None or value.get("failed_operation") not in FAILED_OPERATIONS:
         value.pop("failed_operation", None)
     if value.get("stage") == "ci_pr2" and value.get("commit_sha"):
+        if tested_pr_branch is not None:
+            _record_pr2_tested_unit(value, tested_pr_branch)
         for suite in value.get("test_results", []):
             if "test_cases" in suite:
                 suite.setdefault("commit_sha", value["commit_sha"])
@@ -1111,6 +1147,7 @@ def main():
     parser.add_argument("--correlation-key", help="Clave estable de correlación.")
     parser.add_argument("--commit-sha", help="Commit exacto evaluado.")
     parser.add_argument("--deployed-unit", nargs=2, metavar=("DOMINIO", "UNIDAD"))
+    parser.add_argument("--tested-pr-branch", help="Rama de producto probada por el CI de PR 2.")
     parser.add_argument("--status", choices=["completed", "failed"], default="completed")
     parser.add_argument("--job-status", help="Estado del job de Actions.")
     parser.add_argument("--fragment-dir", type=Path, help="Directorio de fragmentos JSON.")
@@ -1150,7 +1187,9 @@ def main():
         }
     value.update(github_evidence_identity())
     try:
-        evidence = assemble_evidence(value, map(load_document, args.fragment))
+        evidence = assemble_evidence(
+            value, map(load_document, args.fragment), tested_pr_branch=args.tested_pr_branch
+        )
         if args.deployed_unit and evidence["stage"] == "dev" and evidence.get("deployment"):
             try:
                 evidence["deployed_unit_sha256"] = committed_unit_fingerprint(
