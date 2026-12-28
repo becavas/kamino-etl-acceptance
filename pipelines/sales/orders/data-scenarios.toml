@@ -34,6 +34,7 @@ order_status = "SHIPPED"
 net_amount_usd = "150.00"
 updated_at = "2026-12-01T10:00:00Z"
 order_status_group = "CLOSED"
+is_high_value = true
 
 [[scenarios.expected."bronze.orders"]]
 order_id = "ORD-N002"
@@ -43,6 +44,7 @@ order_status = "PENDING"
 net_amount_usd = "89.90"
 updated_at = "2026-12-02T08:15:00Z"
 order_status_group = "OPEN"
+is_high_value = false
 
 [[scenarios]]
 id = "orders-edge-normalization"
@@ -74,6 +76,7 @@ order_status = "DELIVERED"
 net_amount_usd = "9999999999.99"
 updated_at = "2026-12-03T12:00:00Z"
 order_status_group = "CLOSED"
+is_high_value = true
 
 [[scenarios.expected."bronze.orders"]]
 order_id = "ORD-E002"
@@ -83,6 +86,7 @@ order_status = "PENDING"
 net_amount_usd = "42.00"
 updated_at = "2026-12-31T23:59:59Z"
 order_status_group = "OPEN"
+is_high_value = false
 
 [[scenarios]]
 id = "orders-duplicates"
@@ -138,6 +142,7 @@ order_status = "SHIPPED"
 net_amount_usd = "12.00"
 updated_at = "2026-12-04T11:00:00Z"
 order_status_group = "CLOSED"
+is_high_value = false
 
 [[scenarios.expected."bronze.orders"]]
 order_id = "ORD-D002"
@@ -147,6 +152,7 @@ order_status = "CANCELLED"
 net_amount_usd = "25.50"
 updated_at = "2026-12-05T08:00:00Z"
 order_status_group = "CANCELLED"
+is_high_value = false
 
 [[scenarios]]
 id = "orders-nulls"
@@ -198,6 +204,7 @@ order_status = "UNKNOWN"
 net_amount_usd = "30.00"
 updated_at = "2026-12-07T09:30:00Z"
 order_status_group = "OPEN"
+is_high_value = false
 
 [[scenarios]]
 id = "orders-rejection"
@@ -277,6 +284,7 @@ order_status = "SHIPPED"
 net_amount_usd = "44.00"
 updated_at = "2026-12-08T10:05:00Z"
 order_status_group = "CLOSED"
+is_high_value = false
 
 [[scenarios.expected."bronze.orders"]]
 order_id = "ORD-R007"
@@ -286,6 +294,7 @@ order_status = "PENDING"
 net_amount_usd = "45.00"
 updated_at = "2026-12-08T10:06:00Z"
 order_status_group = "OPEN"
+is_high_value = false
 
 [[scenarios]]
 id = "orders-temporal-utc"
@@ -333,6 +342,7 @@ order_status = "PENDING"
 net_amount_usd = "60.00"
 updated_at = "2026-12-26T04:30:00Z"
 order_status_group = "OPEN"
+is_high_value = false
 
 [[scenarios.expected."bronze.orders"]]
 order_id = "ORD-T002"
@@ -342,6 +352,7 @@ order_status = "SHIPPED"
 net_amount_usd = "61.00"
 updated_at = "2026-12-25T23:15:00Z"
 order_status_group = "CLOSED"
+is_high_value = false
 
 [[scenarios.expected."bronze.orders"]]
 order_id = "ORD-T003"
@@ -351,6 +362,7 @@ order_status = "SHIPPED"
 net_amount_usd = "62.00"
 updated_at = "2026-12-20T11:00:00Z"
 order_status_group = "CLOSED"
+is_high_value = false
 
 [[scenarios]]
 id = "orders-second-file"
@@ -390,6 +402,7 @@ order_status = "PENDING"
 net_amount_usd = "80.00"
 updated_at = "2026-12-27T08:00:00Z"
 order_status_group = "OPEN"
+is_high_value = false
 
 [[scenarios.expected."bronze.orders"]]
 order_id = "ORD-B002"
@@ -399,6 +412,7 @@ order_status = "SHIPPED"
 net_amount_usd = "81.00"
 updated_at = "2026-12-27T09:30:00Z"
 order_status_group = "CLOSED"
+is_high_value = false
 
 [[scenarios]]
 id = "orders-status-group"
@@ -454,6 +468,7 @@ order_status = "CONFIRMED"
 net_amount_usd = "15.00"
 updated_at = "2026-12-10T09:00:00Z"
 order_status_group = "OPEN"
+is_high_value = false
 
 [[scenarios.expected."bronze.orders"]]
 order_id = "ORD-G002"
@@ -463,6 +478,7 @@ order_status = "RETURNED"
 net_amount_usd = "16.00"
 updated_at = "2026-12-10T09:05:00Z"
 order_status_group = "OTHER"
+is_high_value = false
 
 [[scenarios.expected."bronze.orders"]]
 order_id = "ORD-G003"
@@ -472,6 +488,7 @@ order_status = "UNKNOWN"
 net_amount_usd = "17.00"
 updated_at = "2026-12-10T09:10:00Z"
 order_status_group = "OPEN"
+is_high_value = false
 
 [[scenarios.expected."bronze.orders"]]
 order_id = "ORD-G004"
@@ -481,6 +498,7 @@ order_status = "DELIVERED"
 net_amount_usd = "18.00"
 updated_at = "2026-12-10T09:15:00Z"
 order_status_group = "CLOSED"
+is_high_value = false
 
 [[scenarios.expected."bronze.orders"]]
 order_id = "ORD-G005"
@@ -490,3 +508,90 @@ order_status = "CANCELLED"
 net_amount_usd = "19.00"
 updated_at = "2026-12-10T09:20:00Z"
 order_status_group = "CANCELLED"
+is_high_value = false
+
+[[scenarios]]
+id = "orders-high-value"
+category = "edge"
+description = "Umbral de TR-07: 100.00 USD exactos e importe entero 100 marcan is_high_value verdadero; 99.99 USD, falso; con el mismo updated_at gana el importe mayor y la marca se calcula sobre la fila ganadora."
+acceptance_batch = 1
+
+[[scenarios.inputs.orders_csv]]
+order_id = "ORD-H001"
+customer_id = "CUS-H001"
+order_date = "2026-12-12"
+order_status = "CONFIRMED"
+net_amount_usd = "100.00"
+updated_at = "2026-12-12T09:00:00Z"
+
+[[scenarios.inputs.orders_csv]]
+order_id = "ORD-H002"
+customer_id = "CUS-H002"
+order_date = "2026-12-12"
+order_status = "CONFIRMED"
+net_amount_usd = "99.99"
+updated_at = "2026-12-12T09:05:00Z"
+
+[[scenarios.inputs.orders_csv]]
+order_id = "ORD-H003"
+customer_id = "CUS-H003"
+order_date = "2026-12-12"
+order_status = "SHIPPED"
+net_amount_usd = "100"
+updated_at = "2026-12-12T09:10:00Z"
+
+[[scenarios.inputs.orders_csv]]
+order_id = "ORD-H004"
+customer_id = "CUS-H004"
+order_date = "2026-12-12"
+order_status = "PENDING"
+net_amount_usd = "99.99"
+updated_at = "2026-12-12T09:15:00Z"
+
+[[scenarios.inputs.orders_csv]]
+order_id = "ORD-H004"
+customer_id = "CUS-H004"
+order_date = "2026-12-12"
+order_status = "PENDING"
+net_amount_usd = "100.00"
+updated_at = "2026-12-12T09:15:00Z"
+
+[[scenarios.expected."bronze.orders"]]
+order_id = "ORD-H001"
+customer_id = "CUS-H001"
+order_date = "2026-12-12"
+order_status = "CONFIRMED"
+net_amount_usd = "100.00"
+updated_at = "2026-12-12T09:00:00Z"
+order_status_group = "OPEN"
+is_high_value = true
+
+[[scenarios.expected."bronze.orders"]]
+order_id = "ORD-H002"
+customer_id = "CUS-H002"
+order_date = "2026-12-12"
+order_status = "CONFIRMED"
+net_amount_usd = "99.99"
+updated_at = "2026-12-12T09:05:00Z"
+order_status_group = "OPEN"
+is_high_value = false
+
+[[scenarios.expected."bronze.orders"]]
+order_id = "ORD-H003"
+customer_id = "CUS-H003"
+order_date = "2026-12-12"
+order_status = "SHIPPED"
+net_amount_usd = "100.00"
+updated_at = "2026-12-12T09:10:00Z"
+order_status_group = "CLOSED"
+is_high_value = true
+
+[[scenarios.expected."bronze.orders"]]
+order_id = "ORD-H004"
+customer_id = "CUS-H004"
+order_date = "2026-12-12"
+order_status = "PENDING"
+net_amount_usd = "100.00"
+updated_at = "2026-12-12T09:15:00Z"
+order_status_group = "OPEN"
+is_high_value = true
