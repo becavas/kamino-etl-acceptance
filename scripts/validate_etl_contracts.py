@@ -398,8 +398,8 @@ def validate_scenarios(package, scenarios, schemas=None):
             seen_keys[column].update(current)
 
 
-def validate_scenario_map(package, scenarios, mapping, schemas=None):
-    """Comprueba que `scenario-map.toml` cubra los pares (escenario, salida) e iguale versión."""
+def validate_scenario_map(package, scenarios, mapping, schemas=None, *, delivered_mapping=None):
+    """Comprueba cobertura y conservación de los vínculos entregados cuando corresponde."""
     sanitize(mapping)
     validate_schema(mapping, "scenario-map.schema.json", schemas)
     if (
@@ -428,25 +428,47 @@ def validate_scenario_map(package, scenarios, mapping, schemas=None):
             )
         return
 
-    expected_pairs = {(sid, out["table"]) for sid in ids for out in package["outputs"]}
-    actual_pairs = [(item["scenario_id"], item["output_table"]) for item in mapping["mappings"]]
-    if (
-        mapping["unit"] != package["unit"]
-        or scenarios["unit"] != package["unit"]
-        or len(ids) != len(set(ids))
-        or len(actual_pairs) != len(set(actual_pairs))
-        or set(actual_pairs) != expected_pairs
-    ):
-        raise ToolError(
-            "incomplete_scenario_coverage",
-            "El mapa no cubre exactamente los escenarios.",
-        )
     nodeids = [item["pytest_nodeid"] for item in mapping["mappings"]]
     if len(nodeids) != len(set(nodeids)):
         raise ToolError(
             "incomplete_scenario_coverage",
             "Dos entradas del mapa comparten la misma prueba.",
         )
+    if delivered_mapping is not None:
+        _validate_delivered_links(delivered_mapping["mappings"], mapping["mappings"])
+
+    expected_pairs = {(sid, out["table"]) for sid in ids for out in package["outputs"]}
+    actual_pairs = {(item["scenario_id"], item["output_table"]) for item in mapping["mappings"]}
+    if (
+        mapping["unit"] != package["unit"]
+        or scenarios["unit"] != package["unit"]
+        or len(ids) != len(set(ids))
+        or actual_pairs != expected_pairs
+    ):
+        raise ToolError(
+            "incomplete_scenario_coverage",
+            "El mapa no cubre exactamente los escenarios.",
+        )
+
+
+def _validate_delivered_links(delivered, current):
+    links = {
+        (item["scenario_id"], item["output_table"], item["pytest_nodeid"]): item["expected_red"]
+        for item in current
+    }
+    for item in delivered:
+        scenario, output, nodeid = item["scenario_id"], item["output_table"], item["pytest_nodeid"]
+        key = (scenario, output, nodeid)
+        if key not in links:
+            raise ToolError(
+                "incomplete_scenario_coverage",
+                f"Falta el vínculo entregado del escenario {scenario} ({output}) con {nodeid}.",
+            )
+        if links[key]:
+            raise ToolError(
+                "incomplete_scenario_coverage",
+                "Un vínculo entregado debe marcarse como regresión (expected_red = false).",
+            )
 
 
 def _validate_against_ratified(package, ratified, schemas=None):

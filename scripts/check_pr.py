@@ -3,6 +3,7 @@
 import argparse
 import re
 import sys
+import tomllib
 from pathlib import Path
 
 from emit_evidence import (
@@ -82,7 +83,19 @@ def check(root, branch, base, name):
         package = load_document(directory / "package.toml")
         scenarios = load_document(directory / "data-scenarios.toml")
         mapping = load_document(directory / "scenario-map.toml")
-        validate_scenario_map(package, scenarios, mapping)
+        delivered_mapping = None
+        if package["schema_version"] == "0.2" and change.startswith("update-"):
+            # PR 1 conserva el mapa entregado por el control de carril.
+            prior_map = run_command(
+                ["git", "show", f"{merge_base}:{prefix}/scenario-map.toml"], root
+            )
+            if prior_map.returncode:
+                raise ToolError(
+                    "incomplete_scenario_coverage",
+                    "No se pudo leer el mapa de escenarios entregado.",
+                )
+            delivered_mapping = tomllib.loads(prior_map.stdout)
+        validate_scenario_map(package, scenarios, mapping, delivered_mapping=delivered_mapping)
         verify_names_blocks(root, domain, unit, package)
         # Una unidad entregada antes de este bloque lo recibe en su próximo cambio de producto.
         verify_publication_blocks(root, prefix, package)

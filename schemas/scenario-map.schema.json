@@ -94,6 +94,7 @@
   "else": {
     "properties": {
       "mappings": {
+        "description": "Uno o más vínculos por par de escenario y tabla declarados. El validador de la fábrica comprueba la cobertura de todos los pares, la unicidad de cada pytest_nodeid y la conservación de las tripletas entregadas en una actualización.",
         "items": {
           "properties": {
             "output_table": {
