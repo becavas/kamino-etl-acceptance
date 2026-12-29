@@ -27,9 +27,18 @@ SOURCE = next(item for item in PACKAGE["sources"] if item.get("kind") == "volume
 OUTPUT = next(item for item in PACKAGE["outputs"] if item["table"] == "bronze.orders")
 STAGING_TABLE = OUTPUT["table"] + "__staging"
 
-# Columnas de bronze.orders en el contrato entregado antes de update-orders-v3. El cambio es solo
-# aditivo, así que sus tipos y nulidad son los del contrato vigente.
-DELIVERED_COLUMN_NAMES = (
+
+def _contract_columns(names):
+    """Columnas del contrato vigente con esos nombres, en orden; los cambios son aditivos."""
+    columns = [column for column in OUTPUT["columns"] if column["name"] in names]
+    if [column["name"] for column in columns] != list(names):
+        raise ValueError("El contrato vigente no conserva las columnas entregadas de la salida.")
+    return columns
+
+
+# Columnas de bronze.orders en el contrato entregado antes de update-orders-v3. Los cambios son
+# solo aditivos, así que sus tipos y nulidad son los del contrato vigente.
+V2_COLUMN_NAMES = (
     "order_id",
     "customer_id",
     "order_date",
@@ -37,11 +46,10 @@ DELIVERED_COLUMN_NAMES = (
     "net_amount_usd",
     "updated_at",
 )
-DELIVERED_COLUMNS = [
-    column for column in OUTPUT["columns"] if column["name"] in DELIVERED_COLUMN_NAMES
-]
-if [column["name"] for column in DELIVERED_COLUMNS] != list(DELIVERED_COLUMN_NAMES):
-    raise ValueError("El contrato vigente no conserva las columnas entregadas de la salida.")
+V2_COLUMNS = _contract_columns(V2_COLUMN_NAMES)
+# Columnas del contrato entregado antes de update-orders-v4 (versión 3, con TR-06).
+DELIVERED_COLUMN_NAMES = (*V2_COLUMN_NAMES, "order_status_group")
+DELIVERED_COLUMNS = _contract_columns(DELIVERED_COLUMN_NAMES)
 
 
 def _entrypoint_modules():
@@ -145,11 +153,11 @@ class JobRunner:
                 del sys.modules[loaded]
             importlib.import_module(module_name).main()
 
-    def publish_delivered(self, rows):
-        """Crea la salida con el DDL del contrato entregado y la puebla con filas históricas."""
+    def publish_delivered(self, rows, columns):
+        """Crea la salida con el DDL de un contrato entregado y la puebla con filas históricas."""
         target = physical_name(OUTPUT["table"])
-        self.spark.sql(f"CREATE TABLE {target} ({column_ddl(DELIVERED_COLUMNS)}) USING DELTA")
-        expected_frame(self.spark, rows, DELIVERED_COLUMNS).write.insertInto(target)
+        self.spark.sql(f"CREATE TABLE {target} ({column_ddl(columns)}) USING DELTA")
+        expected_frame(self.spark, rows, columns).write.insertInto(target)
 
     def output(self):
         """Lee la salida publicada."""
@@ -217,6 +225,10 @@ def _expected_value(value, data_type):
     if value is None:
         return None
     if kind == "STRING":
+        return value
+    if kind == "BOOLEAN":
+        if not isinstance(value, bool):
+            raise ValueError("Un valor BOOLEAN esperado debe ser true o false.")
         return value
     if kind == "DATE":
         return date.fromisoformat(value)
