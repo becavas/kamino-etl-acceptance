@@ -111,6 +111,7 @@ OUTPUT_SCHEMAS = {
         ("net_amount_usd", "DECIMAL(12,2)", False),
         ("updated_at", "TIMESTAMP", False),
         ("order_status_group", "STRING", False),
+        ("is_high_value", "BOOLEAN", False),
     ),
 }
 
@@ -211,6 +212,7 @@ OUTPUT_COLUMNS = (
     "net_amount_usd",
     "updated_at",
     "order_status_group",
+    "is_high_value",
 )
 OUTPUT_DDL_COLUMNS = (
     "`order_id` STRING NOT NULL, "
@@ -219,7 +221,8 @@ OUTPUT_DDL_COLUMNS = (
     "`order_status` STRING NOT NULL, "
     "`net_amount_usd` DECIMAL(12,2) NOT NULL, "
     "`updated_at` TIMESTAMP NOT NULL, "
-    "`order_status_group` STRING NOT NULL"
+    "`order_status_group` STRING NOT NULL, "
+    "`is_high_value` BOOLEAN NOT NULL"
 )
 # TR-06: grupo del estado ya normalizado por TR-02. Expresión SQL determinista compartida por la
 # proyección normal (`sf.expr`) y por el relleno de las filas publicadas (LG-05@1).
@@ -231,7 +234,14 @@ STATUS_GROUP_SQL = (
     "ELSE 'OTHER' "
     "END"
 )
-STATUS_GROUP_BACKFILL = {"order_status_group": STATUS_GROUP_SQL}
+# TR-07: marca de importe alto sobre el DECIMAL(12,2) de la fila ganadora. Expresión SQL
+# determinista compartida por la proyección normal y por el relleno de la migración (LG-05@1).
+HIGH_VALUE_SQL = "COALESCE(net_amount_usd >= CAST(100.00 AS DECIMAL(12,2)), FALSE)"
+# LG-05@1: el mapa conserva el relleno de order_status_group para destinos aún pendientes.
+OUTPUT_BACKFILL = {
+    "order_status_group": STATUS_GROUP_SQL,
+    "is_high_value": HIGH_VALUE_SQL,
+}
 # Texto que DECIMAL(12,2) representa sin redondear: hasta dos decimales; el desborde lo
 # detecta `try_cast`.
 AMOUNT_PATTERN = r"^[+-]?[0-9]+(\.[0-9]{1,2})?$"
@@ -275,7 +285,7 @@ def typed_orders(raw):
 
 
 def latest_orders(orders):
-    """Conserva una fila por order_id (TR-04) y clasifica su estado (TR-06)."""
+    """Conserva una fila por order_id (TR-04), clasifica su estado (TR-06) y su importe (TR-07)."""
     ranking = Window.partitionBy(KEY_COLUMN).orderBy(
         sf.col("updated_at").desc(),
         sf.col("net_amount_usd").desc(),
@@ -287,6 +297,7 @@ def latest_orders(orders):
         orders.withColumn("_rank", sf.row_number().over(ranking))
         .where(sf.col("_rank") == 1)
         .withColumn("order_status_group", sf.expr(STATUS_GROUP_SQL))
+        .withColumn("is_high_value", sf.expr(HIGH_VALUE_SQL))
         .select(*OUTPUT_COLUMNS)
     )
 
@@ -310,7 +321,7 @@ def main():
     arguments = parse_arguments()
     spark.conf.set("spark.sql.session.timeZone", "UTC")
     # LG-05@1: migra la salida entregada antes del MERGE, también sin archivos nuevos.
-    migrate_output(spark, arguments, "bronze.orders", STATUS_GROUP_BACKFILL)
+    migrate_output(spark, arguments, "bronze.orders", OUTPUT_BACKFILL)
     staging = load_files(spark, arguments, SOURCE_ID)
     orders = latest_orders(typed_orders(spark.table(staging)))
     merge_orders(spark, output_table(arguments, OUTPUT_NAME), orders)
